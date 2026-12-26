@@ -36,6 +36,12 @@ Open **Videos** and paste a YouTube link. When [Brave](https://brave.com) is ins
 
 A YouTube playlist can be brought in with **Import a playlist** (public or unlisted ones, up to 200 videos), and be brought up to date later from its menu.
 
+The loop button under a video loops it, or its whole playlist. Starting music closes the video.
+
+## The widget
+
+On Android, Europa has a widget: the moon with what's playing, and buttons that work without opening the app. Add it from *More > Put Europa on the home screen*, or from your home screen's list of widgets. It can be made larger and smaller.
+
 ## Podcasts and audiobooks
 
 Open **Podcasts** and type a name, or paste a podcast's address (its RSS feed, its own page, or its page at Apple Podcasts). Audiobooks are part of the Library, under **Books**: `.m4b` files, folders named "Audiobooks", and anything you mark as an audiobook in Settings or on an album's page.
@@ -93,7 +99,7 @@ Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) 
 Go 1.27 or newer. In PowerShell set `$env:GOOS` and so on instead of writing them in front.
 
 ```sh
-python tools/winres.py europa.ico 0.4.1
+python tools/winres.py europa.ico 0.5.0
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o dist/Europa.exe .
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/europa-arm64 .
@@ -102,6 +108,6 @@ go test .
 
 Android: see the top of `android/build.sh`. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
 
-Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 0.4.1 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
+Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 0.5.0 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
 
 MIT license. By Solless. Pictures and fonts: [web/CREDITS.txt](web/CREDITS.txt), [web/fonts/LICENSES.txt](web/fonts/LICENSES.txt).

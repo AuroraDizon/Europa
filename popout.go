@@ -13,6 +13,7 @@ import (
 type popState struct {
 	On      bool    `json:"on"`
 	Playing bool    `json:"playing"`
+	Live    bool    `json:"live"` // radio: there is no song before or after
 	Title   string  `json:"title"`
 	Who     string  `json:"who"`
 	Song    string  `json:"song"`  // whose cover to show,

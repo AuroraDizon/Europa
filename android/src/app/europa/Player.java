@@ -25,6 +25,7 @@ final class Player {
     final MediaSession session; private final AudioManager audio; private final int sound; private final AudioFocusRequest focus; private final WifiManager.WifiLock wifi;
     Watcher watcher; private MediaPlayer now, next; private boolean ready, nextReady, wanted, resume; private int nextAt = -1, failed, from, retries;
     private JSONArray queue = new JSONArray(); int i = -1; private String repeat = "off"; private Equalizer eq; private boolean eqOn; private JSONArray gains = new JSONArray();
+    String air = ""; private boolean shuffle; private JSONArray base = new JSONArray(); private int drawn;
     Bitmap art; private String artOf = "";
     private long began, heard, last = -1; private boolean told;
 
@@ -45,7 +46,7 @@ final class Player {
         IntentFilter unplugged = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY); // headphones pulled out
         BroadcastReceiver r = new BroadcastReceiver() { @Override public void onReceive(Context x, Intent y) { resume = false; pause(); } };
         if (Build.VERSION.SDK_INT >= 33) c.registerReceiver(r, unplugged, Context.RECEIVER_NOT_EXPORTED); else c.registerReceiver(r, unplugged);
-        try { JSONObject o = new JSONObject(Net.prefs(c).getString("player", "{}")); queue = o.optJSONArray("queue") == null ? new JSONArray() : o.getJSONArray("queue"); i = o.optInt("i", -1); from = o.optInt("pos"); repeat = o.optString("repeat", "off"); if (i >= queue.length()) i = -1; } catch (JSONException ignored) { }
+        try { JSONObject o = new JSONObject(Net.prefs(c).getString("player", "{}")); queue = o.optJSONArray("queue") == null ? new JSONArray() : o.getJSONArray("queue"); i = o.optInt("i", -1); from = o.optInt("pos"); repeat = o.optString("repeat", "off"); shuffle = o.optBoolean("shuffle"); if (o.optJSONArray("base") != null) base = o.getJSONArray("base"); if (i >= queue.length()) i = -1; } catch (JSONException ignored) { }
         main.postDelayed(this::tick, 1000); send();
     }
 
@@ -71,7 +72,7 @@ final class Player {
     private void dropNext() { if (next != null) { try { if (now != null) now.setNextMediaPlayer(null); } catch (RuntimeException ignored) { } stop(next); } next = null; nextReady = false; nextAt = -1; }
 
     private void load(int pos) {
-        dropNext(); stop(now); now = null; ready = false; from = pos; fresh(); JSONObject s = song(); if (pos == 0 && s != null) pos = from = s.optInt("at");
+        dropNext(); stop(now); now = null; ready = false; from = pos; fresh(); air = ""; JSONObject s = song(); if (pos == 0 && s != null) pos = from = s.optInt("at");
         if (s == null) { wanted = false; tell(); return; }
         if (wanted) take();
         try {
@@ -112,7 +113,22 @@ final class Player {
     void back() { if (pos() > 4000 && !live()) seek(0); else skip(-1); }
     void go(int k) { if (k < 0 || k >= queue.length()) return; far(); i = k; wanted = true; failed = 0; load(0); }
     void seek(int p) { if (live()) return; from = p; if (now != null && ready) try { now.seekTo(p, MediaPlayer.SEEK_CLOSEST); } catch (IllegalStateException ignored) { } tell(); }
-    void repeat(String m) { repeat = m; dropNext(); keep(); }
+    void repeat(String m) { repeat = m; dropNext(); keep(); Widget.update(c); }
+    boolean shuffled() { return shuffle; } String repeated() { return repeat; }
+    /** The page says how the queue was before it was mixed. */
+    void order(boolean on, JSONArray ids) { shuffle = on; base = ids; keep(); Widget.update(c); }
+    /** The widget's outer buttons: shuffle and repeat, or 15 seconds back and 30 on for podcasts and books. */
+    void press(boolean left) {
+        JSONObject s = song(); if (s == null) return; if (s.optBoolean("r")) { int d = length(), p = pos() + (left ? -15000 : 30000); seek(Math.max(0, d > 0 ? Math.min(d - 1000, p) : p)); return; }
+        if (!left) { repeat(repeat.equals("off") ? "all" : repeat.equals("all") ? "one" : "off"); told(); return; }
+        try {
+            List<JSONObject> rest = new ArrayList<>(); for (int k = 0; k < queue.length(); k++) if (k != i) rest.add(queue.getJSONObject(k)); JSONArray q = new JSONArray();
+            if (!shuffle) { base = new JSONArray(); for (int k = 0; k < queue.length(); k++) base.put(id(k)); Collections.shuffle(rest); q.put(s); for (JSONObject o : rest) q.put(o); i = 0; }
+            else { List<JSONObject> all = new ArrayList<>(rest); all.add(s); for (int k = 0; k < base.length(); k++) for (Iterator<JSONObject> it = all.iterator(); it.hasNext(); ) { JSONObject o = it.next(); if (o.optString("id").equals(base.optString(k))) { q.put(o); it.remove(); break; } } for (JSONObject o : all) q.put(o); String now = s.optString("id"); i = 0; for (int k = 0; k < q.length(); k++) if (q.getJSONObject(k).optString("id").equals(now)) { i = k; break; } }
+            shuffle = !shuffle; queue = q; dropNext(); prepareNext(); told();
+        } catch (JSONException ignored) { }
+    }
+    private void told() { keep(); if (watcher != null) try { watcher.state(state(true).put("kind", "order").put("shuffle", shuffle).put("repeat", repeat).put("base", base)); } catch (JSONException ignored) { } tell(); }
     void eq(boolean on, JSONArray g) {
         eqOn = on; gains = g; try { if (eq == null) { if (!on) return; eq = new Equalizer(0, sound); } short[] r = eq.getBandLevelRange(); int[] hz = {60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000};
             for (short b = 0; b < eq.getNumberOfBands(); b++) { double f = Math.log(eq.getCenterFreq(b) / 1000.), v = gains.optDouble(9, 0); for (int k = 0; k < 9; k++) { double lo = Math.log(hz[k]), hi = Math.log(hz[k + 1]); if (f <= lo) { v = gains.optDouble(k, 0); break; } if (f < hi) { double t = (f - lo) / (hi - lo); v = gains.optDouble(k, 0) * (1 - t) + gains.optDouble(k + 1, 0) * t; break; } } eq.setBandLevel(b, (short) Math.max(r[0], Math.min(r[1], v * 100))); }
@@ -121,12 +137,14 @@ final class Player {
 
     // ---- what's been listened to
     private void fresh() { began = 0; heard = 0; last = -1; told = false; }
-    private void begun() { pace(); if (began != 0) return; began = System.currentTimeMillis() / 1000; report(id(i), 0); }
+    /** What a station says it's playing. */
+    private void onAir() { String id = id(i); net.execute(() -> { Net.Reply r = Net.api(c, "GET", "api/radio/now?id=" + id, ""); if (r.status == 200) try { String t = new JSONObject(r.text()).optString("title"); main.post(() -> { if (id.equals(id(i)) && !t.equals(air)) { air = t; tell(); } }); } catch (JSONException ignored) { } }); }
+    private void begun() { pace(); if (live()) main.postDelayed(() -> { if (live()) onAir(); }, 3500); if (began != 0) return; began = System.currentTimeMillis() / 1000; report(id(i), 0); }
     private void tick() {
         main.postDelayed(this::tick, 1000); if (!wanted || now == null || !ready) { last = -1; return; }
         int p = pos(), d = length(); if (last >= 0 && p > last && p - last < 4000) heard += p - last; last = p;
         if (!told && heard > 0 && heard >= Math.min(240000, d > 0 ? d / 2 : 240000)) { told = true; report(id(i), began); }
-        if (d > 0 && d - p < 25000) prepareNext(); if (heard / 1000 % 15 == 0) keep(); if (++since >= 15) far();
+        if (d > 0 && d - p < 25000) prepareNext(); if (heard / 1000 % 15 == 0) keep(); if (++drawn % 10 == 0 && ((PowerManager) c.getSystemService(Context.POWER_SERVICE)).isInteractive()) { Widget.update(c); if (live()) onAir(); } if (++since >= 15) far();
     }
     private int since; private float speed = 1;
     /** Remembers how far a podcast or audiobook has been heard. */
@@ -149,12 +167,12 @@ final class Player {
             main.post(() -> { try { JSONArray a = new JSONArray(Net.prefs(c).getString("heard", "[]")), b = new JSONArray(); for (int k = n; k < a.length(); k++) b.put(a.get(k)); Net.prefs(c).edit().putString("heard", b.toString()).apply(); } catch (JSONException ignored) { } }); });
     }
 
-    private void keep() { try { Net.prefs(c).edit().putString("player", new JSONObject().put("queue", queue).put("i", i).put("pos", pos()).put("repeat", repeat).toString()).apply(); } catch (JSONException ignored) { } }
+    private void keep() { try { Net.prefs(c).edit().putString("player", new JSONObject().put("queue", queue).put("i", i).put("pos", pos()).put("repeat", repeat).put("shuffle", shuffle).put("base", base).toString()).apply(); } catch (JSONException ignored) { } }
     void forget() { wanted = false; stop(now); now = null; ready = false; dropNext(); queue = new JSONArray(); i = -1; from = 0; Net.prefs(c).edit().remove("player").remove("heard").apply(); tell(); }
 
     JSONObject state(boolean all) {
         JSONObject o = new JSONObject(); try { o.put("kind", "state").put("id", id(i)).put("i", i).put("playing", wanted).put("ready", ready).put("pos", pos()).put("len", length());
-            if (all) { JSONArray q = new JSONArray(); for (int k = 0; k < queue.length(); k++) q.put(id(k)); o.put("queue", q); } } catch (JSONException ignored) { } return o;
+            if (all) { JSONArray q = new JSONArray(); for (int k = 0; k < queue.length(); k++) q.put(id(k)); o.put("queue", q).put("shuffle", shuffle).put("repeat", repeat).put("base", base); } } catch (JSONException ignored) { } return o;
     }
     private void tell() {
         JSONObject s = song(); if (watcher != null) watcher.state(state(false));
@@ -162,9 +180,9 @@ final class Player {
             .setState(s == null ? PlaybackState.STATE_NONE : wanted ? ready ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED, pos(), wanted && ready ? 1 : 0).build());
         if (s != null) {
             String id = id(i); if (!id.equals(artOf)) { artOf = id; art = null; if (s.optBoolean("c")) net.execute(() -> { Bitmap b = null; File f = Kept.cover(c, id); if (f.isFile()) b = BitmapFactory.decodeFile(f.getPath()); else { Net.Reply r = Net.api(c, "GET", "api/cover?s=small&id=" + id, ""); if (r.status == 200) b = BitmapFactory.decodeByteArray(r.body, 0, r.body.length); } Bitmap got = b; main.post(() -> { if (id.equals(artOf) && got != null) { art = got; tell(); } }); }); }
-            MediaMetadata.Builder m = new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, s.optString("t")).putString(MediaMetadata.METADATA_KEY_ARTIST, s.optString("a")).putString(MediaMetadata.METADATA_KEY_ALBUM, s.optString("al")).putLong(MediaMetadata.METADATA_KEY_DURATION, length());
-            if (art != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, art); session.setMetadata(m.build());
+            MediaMetadata.Builder m = new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, s.optString("t")).putString(MediaMetadata.METADATA_KEY_ARTIST, air.isEmpty() ? s.optString("a") : air).putString(MediaMetadata.METADATA_KEY_ALBUM, s.optString("al")).putLong(MediaMetadata.METADATA_KEY_DURATION, length());
+            Bitmap cover = art != null ? art : Moon.cover(c); if (cover != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover); /* Europa itself, instead of Android's grey note */ session.setMetadata(m.build());
         }
-        Playing.show(c);
+        Playing.show(c); Widget.update(c);
     }
 }

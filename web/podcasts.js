@@ -18,10 +18,12 @@ export const line = id => { const p = S.progress[id], k = p && !p.done && p.len 
 export const speed = () => `<select data-speed aria-label="Speed">${[.8, 1, 1.1, 1.2, 1.3, 1.5, 1.75, 2].map(v => `<option value="${v}"${v === S.speed ? ' selected' : ''}>${v}× speed</option>`).join('')}</select>`;
 function row(id, who) { const t = S.by.get(id), on = S.queue[S.i] === id; return `<div class="ep${on ? ' on' : ''}${S.progress[id]?.done ? ' heard' : ''}" data-e="${id}" data-id="${id}" role="button" tabindex="0">${who ? pic(id.slice(2)) : ''}<div class="grow"><b>${e(t.t)}</b><small>${e([who ? t.a : '', day(t.at), left(t)].filter(Boolean).join(' · '))}</small>${line(id)}</div>${S.kept.has(id) ? '<span class="kept" title="Kept on this phone">●</span>' : ''}<button class="icon" data-m="${id}" aria-label="More about ${e(t.t)}">${U.icon('more')}</button></div>`; }
 
+export function back() { if (!found && !view) return false; found = null; view = ''; paint(); return true; }
+export const searching = () => !!found;
 function paint() {
   const b = body, y = b.scrollTop; b.onchange = null;
   b.innerHTML = `${U.top()}<form class="row" style="flex-wrap:nowrap"><input type="text" id="p-add" placeholder="Address of a podcast, or its name" aria-label="Address of a podcast, or its name" autocomplete="off" spellcheck="false"><button class="btn main">Add</button></form>
-  ${found ? `<div class="row gap"><h2 class="grow" style="margin:0">Found</h2><button class="btn" data-a="close">Close</button></div>${found.map((f, i) => `<div class="line-item"><div class="grow">${e(f.t)}<small>${e(f.by)}</small></div><button class="btn" data-f="${i}">Add</button></div>`).join('') || '<p>Nothing by that name. Try its address (RSS feed) instead.</p>'}`
+  ${found ? `<div class="row gap"><button class="btn" data-a="close">${U.icon('back', 17)}My podcasts</button></div><h2 style="margin-top:14px">Found</h2>${found.map((f, i) => `<div class="line-item"><div class="grow">${e(f.t)}<small>${e(f.by)}</small></div><button class="btn" data-f="${i}">Add</button></div>`).join('') || '<p>Nothing by that name. Try its address (RSS feed) instead.</p>'}`
     : d.shows.length ? `<h2>My podcasts</h2><div class="grid">${d.shows.map(s => `<button data-s="${s.id}">${pic(s.id)}<b>${e(s.t)}</b><small>${e(s.problem ? 'Can’t be reached now' : s.last ? 'New ' + U.ago(s.last) : U.many(s.count, 'episode'))}</small></button>`).join('')}</div><h2>Newest episodes</h2>${d.fresh.map(x => row(x.id, true)).join('')}`
     : `<div class="empty"><h2>No podcasts yet</h2><p>Type a podcast’s name to find it, or paste its address (its RSS feed, or its page at Apple Podcasts).</p></div>`}`;
   const i = $('#p-add', b); $('form', b).onsubmit = U.guard(async ev => {

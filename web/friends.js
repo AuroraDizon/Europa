@@ -46,6 +46,7 @@ function paint(again) {
   });
   b.querySelectorAll('.v-row').forEach(r => r.onkeydown = ev => { if (ev.key === 'Enter' && ev.target === r) r.click(); }); b.scrollTop = again ? y : 0; look();
 }
+export function back() { if (!view) return false; view = ''; paint(); return true; }
 const known = new Map(); // what's known of each friend's page
 async function look() { for (const f of d.friends) if (f.rev && known.get(f.id)?.rev !== f.rev) try { const p = await U.api('friends/page?id=' + f.id); known.set(f.id, {rev: f.rev, avatar: p.avatar, page: p}); gifts(f, p); if (S.tab === 'friends' && !view) { const i = document.querySelector(`[data-f="${f.id}"] .face img`); if (i && p.avatar) i.src = pic(f.id, 'avatar', p.avatar); } } catch { known.set(f.id, {...known.get(f.id), rev: f.rev}); } }
 const friendMenu = f => [['Profile', () => { view = f.id; page = null; paint(); }], ...(!S.remote && f.online ? [['Listen or watch together', () => invitePeople([f.id])], ...(f.now ? [['Ask to join in', () => askIn(f)]] : [])] : []), ...(S.remote ? [] : [null, ['Remove…', async () => { if (await U.ask(`Remove ${f.name}?`, 'You both disappear from each other’s list.', {yes: 'Remove'})) { await U.post('friends/remove?id=' + f.id); view = ''; await load(); paint(); } }]])];

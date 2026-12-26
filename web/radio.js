@@ -12,10 +12,14 @@ export async function draw(b) { body = b; found = null; b.innerHTML = '<p>One mo
 export const line = s => S.queue[S.i] === s.id && S.onAir[s.id] || s.a || '';
 export function said(id) { const x = document.querySelector(`.ep[data-id="${id}"] small`), s = all.find(s => s.id === id); if (x && s) x.textContent = line(s); }
 
+export const searching = () => !!found;
+/** One step back: from what was found to the stations. */
+export function back() { if (!found) return false; found = null; paint(); return true; }
+
 function paint() {
   const b = body, y = b.scrollTop;
   b.innerHTML = `${U.top()}<form class="row" style="flex-wrap:nowrap"><input type="text" id="r-add" placeholder="A station, a kind of music, or an address" aria-label="A station, a kind of music, or an address" autocomplete="off" spellcheck="false"><button class="btn main">Find</button></form>
-  ${found ? `<div class="row gap"><h2 class="grow" style="margin:0">Found</h2><button class="btn" data-a="close">Close</button></div>${found.map((s, i) => `<div class="line-item"><div class="grow">${e(s.t)}<small>${e(s.a || '')}</small></div>${all.some(x => x.url === s.url) ? '<span style="color:var(--faint)">Added</span>' : `<button class="btn" data-f="${i}">Add</button>`}</div>`).join('') || '<p>Nothing by that name. Try a kind of music, such as “jazz”, or the station’s address.</p>'}`
+  ${found ? `<div class="row gap"><button class="btn" data-a="close">${U.icon('back', 17)}My stations</button></div><h2 style="margin-top:14px">Found</h2>${found.map((s, i) => `<div class="line-item"><div class="grow">${e(s.t)}<small>${e(s.a || '')}</small></div>${all.some(x => x.url === s.url) ? '<span style="color:var(--faint)">Added</span>' : `<button class="btn" data-f="${i}">Add</button>`}</div>`).join('') || '<p>Nothing by that name. Try a kind of music, such as “jazz”, or the station’s address.</p>'}`
     : all.length ? `<div style="margin-top:12px">${all.map((s, i) => `<div class="ep${S.queue[S.i] === s.id ? ' on' : ''}" data-e="${i}" data-id="${s.id}" role="button" tabindex="0"><span class="cover"><img src="api/cover?id=${s.id}" loading="lazy" alt=""></span><div class="grow"><b>${e(s.t)}</b><small>${e(line(s))}</small></div><button class="icon" data-m="${i}" aria-label="More about ${e(s.t)}">${U.icon('more')}</button></div>`).join('')}</div>`
     : `<div class="empty"><h2>No stations yet</h2><p>Type a station’s name or a kind of music to find some, or paste the address of a stream.</p><div class="row" style="justify-content:center">${['jazz', 'classical', 'ambient', 'rock', 'news'].map(k => `<button class="btn" data-k="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('')}</div></div>`}`;
   const i = $('#r-add', b), f = $('form', b); i.value = found ? asked : '';

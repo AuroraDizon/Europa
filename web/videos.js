@@ -85,6 +85,9 @@ function go(id) { if (id && now?.id === id) pause(); if (U.native) location.href
 // ---- watching
 
 const say = (func, args = []) => frame?.contentWindow?.postMessage(JSON.stringify({event: 'command', func, args, id: 1, channel: 'widget'}), '*');
+/** Off, the whole playlist, or this video: its own switch, apart from the music's. */
+const LOOPS = {off: ['repeat', 'Loop: off'], all: ['repeat', 'Loop: all videos'], one: ['one', 'Loop: this video']};
+function loop(next) { if (next) { S.vloop = {off: 'all', all: 'one', one: 'off'}[S.vloop] || 'all'; U.remember(); U.toast({off: 'Loop is off.', all: line.length > 1 ? 'Looping all videos of this list.' : 'Looping this video.', one: 'Looping this video.'}[S.vloop]); } const b = $('#screen [data-s=loop]'); if (!b) return; const [i, n] = LOOPS[S.vloop] || LOOPS.off; b.innerHTML = U.icon(i); b.classList.toggle('lit', S.vloop !== 'off'); b.title = n; b.setAttribute('aria-label', n); b.setAttribute('aria-pressed', S.vloop !== 'off'); }
 const extra = new Map(); let quiet = 0, lineOf = '';
 /** The big button of a playlist that's on pauses it. */
 export function heads() { const x = document.querySelector('#body [data-vl]'); if (!x) return; const on = !!now && lineOf === x.dataset.vl && (state === 1 || state === 3); if (x.dataset.on !== String(on)) { x.dataset.on = on; x.innerHTML = `${U.icon(on ? 'pause' : 'play', 15)}${on ? 'Pause' : 'Play'}`; } }
@@ -102,11 +105,11 @@ function play(id, ids, by) {
   if (U.native) { U.post('videos/seen', {id, pos: 0}).catch(() => { }); go(id); return; } // the phone has YouTube's own app
   U.pauseMusic(); note(); const from = by ? Math.floor(by.pos) : v.pos && v.len && v.pos < v.len * .95 && v.pos > 8 ? Math.floor(v.pos) : 0; now = v; at = from; len = v.len || 0; state = -1; ready = refused = false; saved = Date.now(); clearInterval(hello);
   const o = $('#screen'), k = line.indexOf(id), many = line.length > 1; o.hidden = false; $('#face').style.visibility = 'hidden';
-  o.innerHTML = `<div class="film"></div><div class="under"><div class="grow"><b>${U.esc(v.t)}</b><small>${U.esc([v.by, many ? `${k + 1} of ${line.length}` : ''].filter(Boolean).join(' · '))}</small></div>${many ? `<button class="icon" data-s="prev" aria-label="Previous video" title="Previous video">${U.icon('prev')}</button><button class="icon" data-s="next" aria-label="Next video" title="Next video">${U.icon('next')}</button>` : ''}<button class="icon" data-s="out" aria-label="Watch on YouTube" title="Watch on YouTube">${U.icon('out')}</button><button class="icon" data-s="close" aria-label="Back to the moon" title="Back to the moon">${U.icon('close')}</button></div>`;
+  o.innerHTML = `<div class="film"></div><div class="under"><div class="grow"><b>${U.esc(v.t)}</b><small>${U.esc([v.by, many ? `${k + 1} of ${line.length}` : ''].filter(Boolean).join(' · '))}</small></div>${many ? `<button class="icon" data-s="prev" aria-label="Previous video" title="Previous video">${U.icon('prev')}</button><button class="icon" data-s="next" aria-label="Next video" title="Next video">${U.icon('next')}</button>` : ''}${U.guest() ? '' : '<button class="icon" data-s="loop"></button>'}<button class="icon" data-s="out" aria-label="Watch on YouTube" title="Watch on YouTube">${U.icon('out')}</button><button class="icon" data-s="close" aria-label="Back to the moon" title="Back to the moon">${U.icon('close')}</button></div>`;
   frame = document.createElement('iframe'); frame.title = v.t; frame.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture'; frame.allowFullscreen = true; frame.referrerPolicy = 'strict-origin-when-cross-origin'; // YouTube wants to know who shows it
   frame.src = `https://www.youtube-nocookie.com/embed/${id}?enablejsapi=1&autoplay=1&playsinline=1&rel=0&start=${from}&origin=${encodeURIComponent(location.origin)}`; $('.film', o).append(frame);
-  hello = setInterval(() => { if (ready) clearInterval(hello); else frame?.contentWindow?.postMessage(JSON.stringify({event: 'listening', id: 1, channel: 'widget'}), '*'); }, 400);
-  o.onclick = ev => { const s = ev.target.closest('[data-s]')?.dataset.s; if (s === 'close') { if (U.leaveRoom()) return; close(); } else if (s === 'out') go(now.id); else if (s) step(s === 'next' ? 1 : -1); };
+  loop(); hello = setInterval(() => { if (ready) clearInterval(hello); else frame?.contentWindow?.postMessage(JSON.stringify({event: 'listening', id: 1, channel: 'widget'}), '*'); }, 400);
+  o.onclick = ev => { const s = ev.target.closest('[data-s]')?.dataset.s; if (s === 'close') { if (U.leaveRoom()) return; close(); } else if (s === 'out') go(now.id); else if (s === 'loop') loop(true); else if (s) step(s === 'next' ? 1 : -1); };
   U.post('videos/seen', {id, pos: from, len}).catch(() => { }); if (innerWidth <= 760) U.open(''); else document.querySelectorAll('.v-row').forEach(r => r.classList.toggle('on', r.dataset.id === id));
 }
 addEventListener('message', e => {
@@ -114,11 +117,11 @@ addEventListener('message', e => {
   if (d.event === 'onReady' || d.event === 'initialDelivery') ready = true;
   if (d.event === 'onError' && !refused) { refused = true; const why = document.createElement('div'); why.className = 'refused'; why.innerHTML = `<div><h2>${d.info === 100 ? 'This video is gone' : 'This one only plays on YouTube'}</h2><p>${d.info === 100 ? 'It was removed, or made private.' : 'Its owner doesn’t allow it in other apps.'}</p><button class="btn main" data-s="out">Watch on YouTube</button></div>`; $('#screen .film').append(why); }
   const i = d.info || {}; if (typeof i.duration === 'number' && i.duration) len = i.duration; if (typeof i.currentTime === 'number') { const jump = Math.abs(i.currentTime - at) > 3 && state === 1 && ready; at = i.currentTime; if (jump) { U.told(); if (Date.now() > quiet) U.steer('seek', at); } }
-  if (typeof i.playerState === 'number' && i.playerState !== state) { const was = state; state = i.playerState; ready = true; heads(); U.told(); if ((state === 1 || state === 2) && (was === 1 || was === 2) && Date.now() > quiet) U.steer(state === 1 ? 'play' : 'pause', 0, at); if (state === 1) U.pauseMusic(); if (state === 2) note(); if (state === 0) { at = 0; note(); if (U.guest()) { } else if (S.repeat === 'one') { say('seekTo', [0, true]); say('playVideo'); } else step(1, true); } }
+  if (typeof i.playerState === 'number' && i.playerState !== state) { const was = state; state = i.playerState; ready = true; heads(); U.told(); if ((state === 1 || state === 2) && (was === 1 || was === 2) && Date.now() > quiet) U.steer(state === 1 ? 'play' : 'pause', 0, at); if (state === 1) U.pauseMusic(); if (state === 2) note(); if (state === 0) { at = 0; note(); if (U.guest()) { } else if (S.vloop === 'one' || S.vloop === 'all' && line.length < 2) { say('seekTo', [0, true]); say('playVideo'); } else step(1, true); } }
   if (Date.now() - saved > 20000 && state === 1) note();
 });
 function note() { if (!now || !ready) return; saved = Date.now(); Object.assign(now, {pos: at, len}); U.post('videos/seen', {id: now.id, pos: at, len}).catch(() => { }); }
-function step(by, alone) { let k = line.indexOf(now.id) + by; if (k < 0 || k >= line.length) { if (alone && (S.repeat !== 'all' || line.length < 2)) return; k = (k + line.length) % line.length; } play(line[k], line); }
+function step(by, alone) { let k = line.indexOf(now.id) + by; if (k < 0 || k >= line.length) { if (alone && S.vloop !== 'all') return; k = (k + line.length) % line.length; } play(line[k], line); }
 /** What's on, for the small player on top of other windows; and its buttons. */
 export const showing = () => now && {title: now.t, who: now.by || '', video: now.id, playing: state === 1 || state === 3, pos: at, len};
 export function act(what) { if (!now) return; if (what === 'play') { state === 1 ? say('pauseVideo') : say('playVideo'); } else step(what === 'next' ? 1 : -1); }
@@ -126,5 +129,6 @@ export function act(what) { if (!now) return; if (what === 'play') { state === 1
 export function pause() { if (frame && state === 1) { say('pauseVideo'); note(); } }
 export function close() { if (!now) return; setTimeout(heads); note(); setTimeout(() => U.told()); clearInterval(hello); frame = null; now = null; line = []; const o = $('#screen'); o.innerHTML = ''; o.hidden = true; $('#face').style.visibility = ''; document.querySelectorAll('.v-row.on').forEach(r => r.classList.remove('on')); }
 /** Keys, while a video is on. */
+export function back() { if (!inside) return false; inside = ''; view = 'lists'; paint(); return true; }
 export function key(e) { if (!now) return false; if (e.key === 'Escape' && !S.tab) { close(); return true; } return false; }
 addEventListener('pagehide', () => { if (now && ready) navigator.sendBeacon('api/videos/seen', JSON.stringify({id: now.id, pos: at, len})); });

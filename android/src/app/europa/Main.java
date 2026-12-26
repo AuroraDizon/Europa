@@ -103,6 +103,9 @@ public final class Main extends Activity {
         @JavascriptInterface public void go(int i) { ui(() -> player.go(i)); }
         @JavascriptInterface public void seek(int ms) { ui(() -> player.seek(ms)); }
         @JavascriptInterface public void speed(float v) { ui(() -> player.speed(v)); }
+        @JavascriptInterface public void order(boolean on, String ids) { ui(() -> { try { player.order(on, new JSONArray(ids)); } catch (JSONException ignored) { } }); }
+        @JavascriptInterface public void look(String ice, String deep) { ui(() -> { try { Net.prefs(Main.this).edit().putInt("ice", android.graphics.Color.parseColor(ice)).putInt("deep", android.graphics.Color.parseColor(deep)).apply(); Widget.update(Main.this); } catch (IllegalArgumentException ignored) { } }); }
+        @JavascriptInterface public boolean widget() { android.appwidget.AppWidgetManager m = android.appwidget.AppWidgetManager.getInstance(Main.this); if (!m.isRequestPinAppWidgetSupported()) return false; return m.requestPinAppWidget(new android.content.ComponentName(Main.this, Widget.class), null, null); }
         @JavascriptInterface public void repeat(String m) { ui(() -> player.repeat(m)); }
         @JavascriptInterface public void eq(boolean on, String g) { ui(() -> { try { player.eq(on, new JSONArray(g)); } catch (JSONException ignored) { } }); }
         @JavascriptInterface public String state() throws Exception { FutureTask<String> f = new FutureTask<>(() -> player.state(true).toString()); ui(f); return f.get(); }

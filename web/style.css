@@ -102,7 +102,7 @@ textarea{font:inherit;color:inherit;width:100%;padding:10px 12px;border:0;border
 .film-item{cursor:pointer}.film-item .shot{width:88px}dialog p{white-space:pre-line;max-height:50vh;overflow:auto}dialog textarea{margin-top:12px;font-size:13px;word-break:break-all}
 #together{position:absolute;z-index:3;top:14px;left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:10px;max-width:94%;padding:7px 8px 7px 16px;border-radius:18px;background:rgba(32,29,68,.94);box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ice) 35%,transparent),0 10px 30px rgba(0,0,0,.45)}#together span{overflow:hidden;text-overflow:ellipsis}#together .btn{min-height:32px;padding:4px 13px}
 @media(max-height:730px) and (min-width:761px){#tabs{gap:1px;padding-top:4px;padding-bottom:4px}#tabs button{padding:5px 2px;font-size:11px}#tabs svg{width:21px;height:21px}}
-@media(max-width:760px){#tabs button{font-size:10.2px}}
+@media(max-width:760px){#tabs button{font-size:10.2px}.seg{gap:0}.seg button{padding:6px 3px;font-size:13px;flex:1 1 auto}}
 /* ---- podcasts and audiobooks */
 .ep{display:flex;align-items:center;gap:12px;padding:9px 6px 10px 8px;margin:0 -8px;border-radius:12px;cursor:pointer}.ep:hover{background:rgba(160,190,255,.09)}.ep.on{background:linear-gradient(90deg,color-mix(in srgb,var(--ice) 17%,transparent),transparent)}.ep.on b{color:var(--ice)}.ep.heard b{color:var(--faint)}.ep b{font-weight:400;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}.ep small{color:var(--faint);font-size:12.5px;display:block}.ep .cover{width:50px;border-radius:10px;flex:none}
 .cover{position:relative}.over{position:absolute;left:0;bottom:0;height:4px;background:var(--ice)}
@@ -112,3 +112,4 @@ textarea{font:inherit;color:inherit;width:100%;padding:10px 12px;border:0;border
 @media(max-width:760px){#update{bottom:calc(92px + env(safe-area-inset-bottom))}}
 @media(max-height:830px) and (min-width:761px){#tabs button{padding:4px 2px}}
 @media(max-height:690px) and (min-width:761px){#tabs button span{display:none}#tabs button{padding:8px 2px}}
+.icon.lit{color:var(--ice);background:color-mix(in srgb,var(--ice) 16%,transparent)}

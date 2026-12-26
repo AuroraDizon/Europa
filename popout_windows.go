@@ -132,8 +132,21 @@ func (p *popout) run() {
 // the buttons: previous, play, next, and the little ✕
 var popKeys = [4][3]float64{{306, 50, 16}, {347, 50, 20}, {388, 50, 16}, {412, 14, 8}}
 
+// keysFor gives the buttons for what's on; radio only has the middle one, further to the right.
+func keysFor(live bool) [4][3]float64 {
+	k := popKeys
+	if live {
+		k[0], k[2] = [3]float64{-99, -99, 0}, [3]float64{-99, -99, 0}
+		k[1][0] = 376
+	}
+	return k
+}
+
 func (p *popout) hit(x, y float64) int {
-	for i, k := range popKeys {
+	p.mu.Lock()
+	live := p.state.Live
+	p.mu.Unlock()
+	for i, k := range keysFor(live) {
 		if math.Hypot(x-k[0], y-k[1]) <= k[2]+3 {
 			return i
 		}
@@ -373,7 +386,11 @@ func drawPop(st popState, now float64, pic *image.RGBA, hover int, s float64) *c
 	if part > 0 {
 		v.over(0, 0, 100, 100, flat(blend(ice, white, .6), 1), disc(cx+38.5*math.Sin(turn), cy-38.5*math.Cos(turn), 3.8), false)
 	}
-	for i, k := range popKeys[:3] {
+	keys := keysFor(st.Live)
+	for i, k := range keys[:3] {
+		if k[2] == 0 {
+			continue
+		}
 		light := .16
 		if i == hover {
 			light = .34
@@ -394,7 +411,7 @@ func drawPop(st popState, now float64, pic *image.RGBA, hover int, s float64) *c
 	bar := func(cx, cy, x, w, h float64) {
 		shape(cx, cy, [2]float64{x, -h}, [2]float64{x + w, -h}, [2]float64{x + w, h}, [2]float64{x, h})
 	}
-	a, b, c := popKeys[0], popKeys[1], popKeys[2]
+	a, b, c := keys[0], keys[1], keys[2]
 	shape(a[0], a[1], [2]float64{5.5, -6}, [2]float64{5.5, 6}, [2]float64{-3.5, 0})
 	bar(a[0], a[1], -6, 2, 6)
 	if st.Playing {
@@ -405,7 +422,7 @@ func drawPop(st popState, now float64, pic *image.RGBA, hover int, s float64) *c
 	}
 	shape(c[0], c[1], [2]float64{-5.5, -6}, [2]float64{3.5, 0}, [2]float64{-5.5, 6})
 	bar(c[0], c[1], 4, 2, 6)
-	x := popKeys[3]
+	x := keys[3]
 	faint := .45
 	if hover == 3 {
 		faint = 1
@@ -459,11 +476,15 @@ func (p *popout) paint() {
 		px[i*4], px[i*4+1], px[i*4+2] = byte(c[2]+.5), byte(c[1]+.5), byte(c[0]+.5)
 	}
 	pSetBkMode.Call(dc, 1)
+	right := 282.
+	if st.Live {
+		right = 346
+	}
 	say := func(text string, size float64, weight uintptr, col uint32, top, bottom float64) {
 		f, _, _ := pCreateFont.Call(uintptr(int32(-size*s)), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 4, 0, ptr(wide("Segoe UI")))
 		was, _, _ := pSelectObject.Call(dc, f)
 		pSetTextColor.Call(dc, uintptr(col))
-		r := winRect{int32(100 * s), int32(top * s), int32(282 * s), int32(bottom * s)}
+		r := winRect{int32(100 * s), int32(top * s), int32(right * s), int32(bottom * s)}
 		pDrawText.Call(dc, ptr(wide(text)), ^uintptr(0), ptr(&r), 0x20|0x4|0x8000|0x800) // one line, with … at the end
 		pSelectObject.Call(dc, was)
 		pDeleteObject.Call(f)
