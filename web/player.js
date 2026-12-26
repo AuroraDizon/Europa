@@ -37,6 +37,7 @@ export class WebEngine {
   }
   url(id) { const f = /^f_(\w+)_(\w+)$/.exec(id); return f ? `api/friends/audio?f=${f[1]}&id=${f[2]}` : 'api/audio?id=' + id; } // a friend's song, while listening together
   set(list, i, play, from = 0) { this.list = list; this.i = i; this.start(play, from); }
+  letGo() { for (const a of [this.one, this.two]) { a.pause(); a.removeAttribute('src'); a.load(); } this.next_ = null; }
   relist(list, i) { this.list = list; this.i = i; this.two.removeAttribute('src'); this.next_ = null; }
   start(play, from = 0) {
     const id = this.list[this.i]; if (!id) { this.stop(); return; } if (live(id) && !play) { this.one.pause(); this.one.removeAttribute('src'); this.tell('song'); this.tell('state'); return; } from ||= this.resume?.(id) || 0;

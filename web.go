@@ -442,7 +442,7 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		a.share.remove(q.Get("id"))
 		reply(w, 200, a.share.state())
 	default:
-		return a.disc.api(w, r, what) || strings.HasPrefix(what, "update") && a.updates.api(w, r, what, true) || a.popAPI(w, r, what) || strings.HasPrefix(what, "friends") && a.friends.api(w, r, what, true) || what == "videos/open" && a.videos.api(w, r, what, true) || a.heard.api(w, r, what, true)
+		return a.disc.api(w, r, what) || a.editAPI(w, r, what) || strings.HasPrefix(what, "update") && a.updates.api(w, r, what, true) || a.popAPI(w, r, what) || strings.HasPrefix(what, "friends") && a.friends.api(w, r, what, true) || what == "videos/open" && a.videos.api(w, r, what, true) || a.heard.api(w, r, what, true)
 	}
 	return true
 }

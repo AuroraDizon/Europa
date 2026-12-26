@@ -74,6 +74,7 @@ type Library struct {
 	dirs   []string
 	books  []string          // folders that were said to hold audiobooks
 	tracks map[string]*Track // by ID
+	edits  map[string]change // for files that can't hold them
 	busy   bool
 	found  int
 	cached []byte
@@ -95,6 +96,9 @@ type libraryFile struct {
 func openLibrary(dir string, tell func(string, any)) *Library {
 	f := load[libraryFile](dir, "library")
 	l := &Library{dir: dir, tell: tell, dirs: f.Folders, books: f.Books, tracks: map[string]*Track{}}
+	if l.edits = load[map[string]change](dir, "edits"); l.edits == nil {
+		l.edits = map[string]change{}
+	}
 	for _, s := range f.Tracks {
 		t := s.Track
 		t.Path, t.Mod, t.Size = s.Path, s.Mod, s.Size
@@ -246,6 +250,9 @@ func (l *Library) scan() {
 				if t == nil || t.Mod != j.info.ModTime().Unix() || t.Size != j.info.Size() || t.Loose {
 					was := t
 					t = readTrack(j.path, j.info)
+					l.mu.Lock()
+					l.edits[id].onto(t)
+					l.mu.Unlock()
 					if t.Added = time.Now().Unix(); was != nil && was.Added != 0 {
 						t.Added = was.Added
 					}
@@ -276,7 +283,7 @@ func (l *Library) scan() {
 				}
 				return nil
 			}
-			if _, ok := mimes[strings.ToLower(filepath.Ext(p))]; !ok || strings.HasPrefix(e.Name(), "._") || seen[p] {
+			if _, ok := mimes[strings.ToLower(filepath.Ext(p))]; !ok || strings.HasPrefix(e.Name(), "._") || strings.HasPrefix(e.Name(), ".europa-") || seen[p] {
 				return nil
 			}
 			i, err := os.Stat(p)

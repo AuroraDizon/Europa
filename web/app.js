@@ -177,7 +177,7 @@ export function open(tab, arg) {
   if (native) native.depth(tab ? arg ? 2 : 1 : 0);
 }
 function draw() {
-  if (!S.tab) return; clearInterval(draw.timer); const b = $('#body'); b.innerHTML = ''; b.onscroll = null; b.scrollTop = 0; shownIDs = [];
+  if (!S.tab) return; clearInterval(draw.timer); const b = $('#body'); b.innerHTML = ''; b.onscroll = b.onclick = b.oninput = b.onchange = null; /* what the page before listened to */ b.scrollTop = 0; shownIDs = [];
   $('#title').textContent = {library: 'Library', lists: 'Playlists', queue: 'Queue', videos: 'Videos', friends: 'Friends', podcasts: 'Podcasts', radio: 'Radio', disc: 'CDs', phone: 'Phone & sharing', eq: 'Sound', look: native ? 'More' : 'Settings'}[S.tab];
   ({library: drawLibrary, lists: drawLists, queue: drawQueue, videos: () => drawVideos(b), friends: () => drawFriends(b), podcasts: () => drawPodcasts(b), radio: () => drawRadio(b), disc: () => drawDisc(b), phone: drawPhone, eq: drawSound, look: drawLook})[S.tab](b);
 }
@@ -201,10 +201,18 @@ function row(id, k, o = {}) {
   r.onclick = e => { if (!e.target.closest('.more,.grip')) go(); }; r.onkeydown = e => { if (e.key === 'Enter' && e.target === r) go(); else if (e.key === 'Delete' && o.remove) o.remove(k); else if (e.altKey && o.move && /^Arrow(Up|Down)$/.test(e.key)) { e.preventDefault(); const to = k + (e.key === 'ArrowUp' ? -1 : 1); if (to >= 0 && to < o.ids.length) { o.move(k, to); setTimeout(() => $$('.song-row').find(x => +x.dataset.k === to)?.focus()); } } };
   r.dataset.k = k; const m = e => { e.preventDefault(); menu(e, songMenu([id], k, o)); }; $('.more', r).onclick = m; r.oncontextmenu = m; mark(r); return r;
 }
+/** The editor. A song that's on is let go of while its file is written, and goes on after. */
+async function editSongs(ids) {
+  const m = await import('./edit.js');
+  m.edit(ids, {esc, api, post, toast, many, icon, pick,
+    release(l) { const x = S.queue[S.i]; if (!l.includes(x) && !l.includes(engine.next_)) return null; const was = {on: engine.playing, at: engine.time}; engine.letGo(); return moved => { const i = S.i; engine.set(S.queue, i, was.on, was.at); }; },
+    async changed(moved) { const f = x => moved[x] || x; S.queue = S.queue.map(f); S.base = S.base.map(f); for (const [a, b] of Object.entries(moved)) if (S.progress[a]) { S.progress[b] = S.progress[a]; delete S.progress[a]; } await load(); if (S.arg?.s) { const n = S.arg.s.map(t => song(f(t.id))).filter(Boolean), a = albums(S.arg.book).find(a => a.s.some(t => t.id === n[0]?.id)); S.arg = a ? {...a, book: S.arg.book} : null; } refresh('library', 'queue', 'lists'); songChanged(); remember(); }});
+}
 function songMenu(ids, k, o = {}) {
   const t = song(ids[0]), l = [];
   if (t) l.push(['Play next', () => add(ids, true)], ['Add to the queue', () => add(ids)], ['Add to a playlist…', () => toList(ids)]);
   if (t && native && !t.live) l.push(ids.every(x => S.kept.has(x)) ? ['Remove from this phone', () => unkeep(ids)] : ['Keep on this phone', () => keepHere(ids)]);
+  if (t && !S.remote && !t.r && !t.live && !t.far) l.push([ids.length > 1 ? 'Edit names, cover and tracklist…' : 'Edit song and file name…', () => editSongs(ids)]);
   if (o.remove) l.push(null, [o.removeName || 'Remove', () => o.remove(k)]);
   if (t && ids.length === 1) { l.push(null); if (t.al && S.arg?.key === undefined) l.push(['Go to the album', () => { const a = albums().find(a => a.s.some(x => x.id === t.id)); if (a) { S.view = 'albums'; open('library', a); } }]); if (!S.remote) l.push(['Show the file', () => post('show?id=' + t.id)]); l.push(['About this song', () => ask(t.t, `${who(t)}${t.al && t.al !== who(t) ? ' · ' + t.al : ''}${t.y ? ' (' + t.y + ')' : ''}. ${t.f.toUpperCase()}${t.kbps ? ', ' + t.kbps + ' kbps' : ''}${t.hz ? ', ' + t.hz / 1000 + ' kHz' : ''}.`, {plain: true})]); }
   return l[0] ? l : l.slice(1);
@@ -226,7 +234,7 @@ const empty = (h, p, buttons = '') => { const d = make(`<h2>${h}</h2><p>${p}</p>
 
 function drawLibrary(b) {
   if (!S.tracks.some(t => !t.loose)) {
-    const e = empty(S.scanning ? 'Looking for your music…' : S.remote ? 'No music yet' : 'Where’s your music?', S.scanning ? 'Songs show up here as soon as they’re found.' : S.remote ? 'Add a music folder in Europa on your computer.' : 'Choose the folder your songs are in. Europa only reads them; it never moves or changes them.', S.scanning || S.remote ? '' : '<button class="btn main">Choose a folder</button>'); b.append(e); $('.btn', e)?.addEventListener('click', addFolder); return;
+    const e = empty(S.scanning ? 'Looking for your music…' : S.remote ? 'No music yet' : 'Where’s your music?', S.scanning ? 'Songs show up here as soon as they’re found.' : S.remote ? 'Add a music folder in Europa on your computer.' : 'Choose the folder your songs are in. Europa leaves them where they are, and only changes one when you edit it.', S.scanning || S.remote ? '' : '<button class="btn main">Choose a folder</button>'); b.append(e); $('.btn', e)?.addEventListener('click', addFolder); return;
   }
   if (S.arg?.s) return drawGroup(b, S.arg);
   const top = make(`<div class="row"><input type="search" placeholder="Search songs, artists and albums" aria-label="Search"></div><div class="seg" role="group" aria-label="Show">${[['songs', 'Songs'], ['albums', 'Albums'], ['artists', 'Artists'], ['new', 'New'], ['played', 'Played'], ...(S.tracks.some(t => t.b) ? [['books', 'Books']] : [])].map(([k, n]) => `<button data-v="${k}" class="${S.view === k ? 'on' : ''}">${n}</button>`).join('')}</div>`), out = document.createElement('div'); b.append(top, out);
@@ -274,7 +282,7 @@ async function episodes(ids) { if (ids.some(x => x.startsWith('r_') && !song(x))
 function drawGroup(b, a) {
   if (a.book) return drawBook(b, a);
   const t = a.s.find(t => t.c), ids = a.s.map(t => t.id); shownIDs = ids;
-  const h = make(`<button class="btn" data-a="back" style="margin-bottom:12px">${icon('back', 17)}Back</button><div class="head">${pic(t, 40)}<div class="grow"><h2>${esc(a.name)}</h2><small style="color:var(--soft)">${esc([a.who, a.y].filter(Boolean).join(' · '))}<br>${many(ids.length, 'song')}, ${long(a.s.reduce((n, t) => n + (t.len || 0), 0))}</small><div class="row gap"><button class="btn main" data-a="play">${icon('play', 15)}Play</button><button class="btn" data-a="mix">${icon('shuffle', 17)}Shuffle</button><button class="icon" data-a="more" aria-label="More">${icon('more')}</button></div></div></div>`);
+  const h = make(`<button class="btn" data-a="back" style="margin-bottom:12px">${icon('back', 17)}Back</button><div class="head">${pic(t, 40)}<div class="grow"><h2>${esc(a.name)}</h2><small style="color:var(--soft)">${esc([a.who, a.y].filter(Boolean).join(' · '))}<br>${many(ids.length, 'song')}, ${long(a.s.reduce((n, t) => n + (t.len || 0), 0))}</small><div class="row gap"><button class="btn main" data-a="play">${icon('play', 15)}Play</button><button class="btn" data-a="mix">${icon('shuffle', 17)}Shuffle</button>${S.remote ? '' : '<button class="btn" data-a="edit">Edit</button>'}<button class="icon" data-a="more" aria-label="More">${icon('more')}</button></div></div></div>`); $('[data-a=edit]', h)?.addEventListener('click', guard(() => editSongs(ids)));
   wire(h, ids); $('[data-a=back]', h).onclick = () => open('library'); b.append(h, list(ids, {numbers: a.who !== undefined, sub: a.who !== undefined ? t => who(t) : undefined}));
 }
 

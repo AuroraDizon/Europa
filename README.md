@@ -1,25 +1,50 @@
+<p align="center"><img src="docs/screenshots/logo.png" width="180" alt="Europa's logo: an icy blue and violet moon in a polished silver ring, with a glowing pearl on it"></p>
+
 # Europa
 
-A music player shaped like Jupiter's icy moon, and a server for your own music. Windows, Linux and Android. Free, no ads, no account.
+**A music player shaped like Jupiter's icy moon, and a server for your own music.** The real Europa turns in the middle of the screen, made from NASA's photographs, and your song travels round it on a ring. Your music stays on your own computer, and your phone can play it from anywhere. For Windows, Linux and Android. Free, no ads, no Europa account.
 
-- **Plays your files:** FLAC, MP3, WAV, OGG, Opus, M4A/AAC, Apple Lossless, WMA, AIFF and more. Playlists, queue, shuffle, repeat one or all, a ten-band equalizer.
-- **Your music on your phone, anywhere:** the Android app plays from your computer, goes on with the screen off, and can keep songs for when there's no connection.
+Europa is part of the [Solless solar system](https://auroradizon.github.io) of apps, next to [Sol Light](https://github.com/AuroraDizon/SolLight), the sun.
+
+> **Public beta.** Europa works, but it's new. Expect rough edges, and please [report what you find](#reporting-problems).
+
+![Europa turning in the middle with the song on a ring round it, and the music library beside it](docs/screenshots/library.jpg)
+
+**[Download the newest version](https://github.com/AuroraDizon/Europa/releases/latest)**
+
+## What it can do
+
+- **Play your files:** FLAC, MP3, WAV, OGG, Opus, M4A/AAC, Apple Lossless, WMA, AIFF and more, in track order. Playlists, queue, shuffle, loop, and a ten-band equalizer. Edit titles, artists, covers and whole tracklists.
+- **Your music on your phone:** the Android app plays from your computer, goes on with the screen off, and can keep songs for when there's no connection. It has a home screen widget too.
 - **CDs:** copy a CD to FLAC, WAV or MP3 with names and cover filled in, and burn music CDs that play in any CD player.
-- **Music videos:** save YouTube links with their pictures, sort them into playlists and watch them in YouTube's own player inside Europa. The videos stay on YouTube.
-- **Podcasts and audiobooks:** add a podcast by its name or address. Both remember where you stopped, with speed control and skip buttons.
-- **Radio:** stations from all over the world by name or kind of music, or by their address.
-- **Friends:** profiles with pictures and banners, shared playlists, and listening or watching together. No company in between.
-- **Small player:** on Windows, a little Europa stays on top of other windows while something plays.
-- **Looks:** the real Europa turns in the middle, with the controls wrapped round it. Change its colors and the sky, or use classic Winamp skins (`.wsz`).
+- **Friends:** profiles with pictures and banners, shared playlists, and listening or watching together. The computers talk straight to each other.
+- **Music videos, podcasts, audiobooks and radio,** each with a place of its own.
 - **Last.fm:** what you play on any device can be added to your profile. Off until you connect it.
+
+| | |
+|---|---|
+| ![A friend's profile while both hear the same song](docs/screenshots/together.jpg) | ![Album covers beside the moon](docs/screenshots/albums.jpg) |
+| **Listen together,** beside a friend's profile. | **Albums, artists and playlists,** in track order. |
+| ![A video playing where the moon was](docs/screenshots/videos.jpg) | ![An audiobook with its chapters](docs/screenshots/books.jpg) |
+| **Music videos** from YouTube, in playlists of your own. | **Audiobooks** and podcasts remember where you stopped. |
+| ![A green moon under the Milky Way](docs/screenshots/look.jpg) | ![A small retro player in pixels](docs/screenshots/classic.jpg) |
+| **Change the moon and the sky,** | **or wear a classic Winamp skin** (`.wsz`). |
+
+![The same moon in six colors](docs/screenshots/moons.jpg)
+
+![Three phones with albums, the moon and a playlist](docs/screenshots/phones.jpg)
 
 ## Start
 
-**Windows 10 or 11:** open `Europa.exe` and choose your music folder. Windows may warn about an unknown publisher, because Europa isn't signed with a paid certificate: choose *More info*, then *Run anyway*.
+**Windows 10 or 11:** open `Europa.exe` and choose your music folder. Windows may warn about an unknown publisher, because Europa isn't signed with a paid certificate: choose *More info*, then *Run anyway*. If Windows names a virus instead, don't open the file, and [tell us](#reporting-problems).
 
-**Linux:** `chmod +x europa && ./europa`. It uses Brave, Chrome, Chromium or Edge for its window. Extras, only if you want them: `ffmpeg` (WMA, Apple Lossless and burning other kinds than FLAC, WAV and AIFF), `wodim` (burning), `lame` (copying to MP3). To use a CD drive your account must be in the group `cdrom`.
+**Linux:** `chmod +x europa-linux && ./europa-linux`. It uses Brave, Chrome, Chromium or Edge for its window. Extras, only if you want them: `ffmpeg` (WMA, Apple Lossless and burning other kinds than FLAC, WAV and AIFF), `wodim` (burning), `lame` (copying to MP3). To use a CD drive your account must be in the group `cdrom`.
 
 **Android 8 or newer:** install `Europa.apk`.
+
+## Fixing names and covers
+
+Press ••• next to a song and choose **Edit song and file name**, or **Edit** on an album's page for all its songs at once, with their order. In MP3 and FLAC files the changes are written into the file itself: Europa writes a new copy beside it, checks that the sound is the same to the last byte, and only then puts it in place. For other kinds, Europa remembers the changes.
 
 ## Listen on your phone
 
@@ -68,8 +93,8 @@ Europa looks for a new version on GitHub, checks that it's signed by Solless, an
 On a Linux computer without a screen:
 
 ```sh
-./europa --server --music /srv/music     # shares on port 47960; --port changes that
-./europa --pair                          # prints a code for a phone or another computer
+./europa-linux --server --music /srv/music     # shares on port 47960; --port changes that
+./europa-linux --pair                          # prints a code for a phone or another computer
 ```
 
 To start it with the computer, put this in `~/.config/systemd/user/europa.service` (with your own places), then run `systemctl --user enable --now europa` and `sudo loginctl enable-linger $USER`:
@@ -78,7 +103,7 @@ To start it with the computer, put this in `~/.config/systemd/user/europa.servic
 [Unit]
 Description=Europa music server
 [Service]
-ExecStart=%h/europa --server --music /srv/music
+ExecStart=%h/europa-linux --server --music /srv/music
 Restart=on-failure
 [Install]
 WantedBy=default.target
@@ -99,15 +124,21 @@ Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) 
 Go 1.27 or newer. In PowerShell set `$env:GOOS` and so on instead of writing them in front.
 
 ```sh
-python tools/winres.py europa.ico 0.5.0
+python tools/winres.py europa.ico 1.0.0
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o dist/Europa.exe .
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa .
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa-linux .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/europa-arm64 .
 go test .
 ```
 
 Android: see the top of `android/build.sh`. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
 
-Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 0.5.0 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
+Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.0.0 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
 
-MIT license. By Solless. Pictures and fonts: [web/CREDITS.txt](web/CREDITS.txt), [web/fonts/LICENSES.txt](web/fonts/LICENSES.txt).
+## Reporting problems
+
+[Open an issue](https://github.com/AuroraDizon/Europa/issues), or say hello on the [Discord](https://discord.gg/v7X4qz9tAx). Say which version you have (at the bottom of Settings) and what happened. For a security problem, see [SECURITY.md](SECURITY.md).
+
+## License and credits
+
+MIT license. By Solless. The music in the pictures is made up. The video is [Big Buck Bunny](https://peach.blender.org) by the Blender Foundation, CC BY 3.0. The moon is made from NASA / JPL / USGS photographs. Europa isn't connected to Winamp, YouTube, Last.fm or NASA. Pictures and fonts: [web/CREDITS.txt](web/CREDITS.txt), [web/fonts/LICENSES.txt](web/fonts/LICENSES.txt).

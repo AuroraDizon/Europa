@@ -577,6 +577,100 @@ func TestRadio(t *testing.T) {
 	}
 }
 
+func TestEdit(t *testing.T) {
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("no ffmpeg")
+	}
+	sound := func(p string) string {
+		out, err := exec.Command(ff, "-v", "error", "-i", p, "-map", "0:a", "-f", "md5", "-").CombinedOutput()
+		if err != nil {
+			t.Fatal(p, string(out))
+		}
+		return string(out)
+	}
+	a, c, music := start(t)
+	var pic bytes.Buffer
+	png.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 300, 300)))
+	str := func(s string) *string { return &s }
+	for _, x := range [][]string{{"three.mp3", "-id3v2_version", "3", "-metadata", "comment=stay", "-metadata", "composer=Bach"}, {"four.mp3", "-id3v2_version", "4", "-metadata", "composer=Bach"}, {"none.mp3", "-id3v2_version", "0", "-write_id3v1", "0"}, {"x.flac", "-metadata", "composer=Bach"}, {"x.m4a"}} {
+		p := filepath.Join(music, x[0])
+		cmd := append([]string{"-v", "error", "-f", "lavfi", "-i", "sine=440:duration=3", "-metadata", "title=Old", "-metadata", "artist=Nobody", "-metadata", "date=1999"}, x[1:]...)
+		if out, err := exec.Command(ff, append(cmd, p)...).CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+	}
+	os.WriteFile(filepath.Join(music, "broken.mp3"), []byte("ID3\x03\x00\x00\x7f\x7f\x7f\x7fnothing"), 0o600)
+	a.lib.scan()
+	pl, _ := a.lists.save(Playlist{Name: "All", Tracks: []string{trackID(filepath.Join(music, "three.mp3"))}})
+	for _, n := range []string{"three.mp3", "four.mp3", "none.mp3", "x.flac", "x.m4a"} {
+		p := filepath.Join(music, n)
+		id := trackID(p)
+		before := sound(p)
+		var out struct {
+			Done, Only int
+			Problems   []string
+			Moved      map[string]string
+		}
+		ask := map[string]any{"songs": map[string]change{id: {Title: str("The Earth  Spins ünd 月"), Artist: str("Horrible Histories"), Album: str("Songs"), No: str("7"), Year: str("2009")}}, "cover": pic.Bytes()}
+		c.do("POST", "edit", ask, &out)
+		if out.Done != 1 || len(out.Problems) > 0 || (n == "x.m4a") != (out.Only == 1) {
+			t.Fatal(n, out)
+		}
+		x, _ := a.lib.get(id)
+		if x.Title != "The Earth Spins ünd 月" || x.Artist != "Horrible Histories" || x.No != 7 || x.Year != 2009 || x.Album != "Songs" {
+			t.Errorf("%s: %+v", n, x)
+		}
+		if sound(p) != before {
+			t.Error(n, "sounds different")
+		}
+		if n != "x.m4a" {
+			if !x.Cover || !bytes.Equal(ownCover(p), pic.Bytes()) {
+				t.Error(n, "cover")
+			}
+			probe, _ := exec.Command("ffprobe", "-v", "error", "-show_entries", "format_tags", "-of", "default=nw=1", p).Output()
+			if !strings.Contains(string(probe), "The Earth Spins ünd 月") || n != "none.mp3" && !strings.Contains(string(probe), "Bach") {
+				t.Error(n, "for others:", string(probe))
+			}
+		}
+		// twice, and only one thing: the rest stays
+		c.do("POST", "edit", map[string]any{"songs": map[string]change{id: {Artist: str("")}}}, &out)
+		if x, _ = a.lib.get(id); x.Artist != "" || x.Title != "The Earth Spins ünd 月" || sound(p) != before {
+			t.Errorf("%s: %+v", n, x)
+		}
+	}
+	// another file name: playlists and history follow
+	id := trackID(filepath.Join(music, "three.mp3"))
+	var out struct {
+		Problems []string
+		Moved    map[string]string
+	}
+	c.do("POST", "edit", map[string]any{"songs": map[string]change{id: {}}, "files": map[string]string{id: "four"}}, &out)
+	if len(out.Problems) != 1 {
+		t.Error("over another file", out)
+	}
+	c.do("POST", "edit", map[string]any{"songs": map[string]change{id: {}}, "files": map[string]string{id: "../The: Earth?.mp3"}}, &out)
+	now := out.Moved[id]
+	if x, ok := a.lib.get(now); !ok || filepath.Dir(x.Path) != music || filepath.Base(x.Path) != "_The_ Earth_.mp3" {
+		t.Error(out, x)
+	}
+	if p, _ := a.lists.get(pl.ID); p.Tracks[0] != now {
+		t.Error("the playlist lost it")
+	}
+	n := len(a.lib.tracks)
+	a.lib.scan()
+	if x, _ := a.lib.get(trackID(filepath.Join(music, "x.m4a"))); len(a.lib.tracks) != n || x.Title != "The Earth Spins ünd 月" {
+		t.Error("forgotten after a scan", n, len(a.lib.tracks), x)
+	}
+	bad := filepath.Join(music, "broken.mp3")
+	was, _ := os.ReadFile(bad)
+	c.do("POST", "edit", map[string]any{"songs": map[string]change{trackID(bad): {Title: str("X")}}}, nil)
+	if left, _ := filepath.Glob(filepath.Join(music, ".europa-edit*")); len(left) > 0 {
+		t.Error("left", left)
+	}
+	_ = was
+}
+
 type client struct {
 	t    *testing.T
 	base string
