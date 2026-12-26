@@ -14,6 +14,7 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/image/draw"
@@ -84,6 +86,35 @@ type Library struct {
 	etag   string
 
 	convMu sync.Mutex
+
+	opening atomic.Int32 // songs being opened to play them
+	played  atomic.Int64 // when the last one was, in milliseconds
+}
+
+// warm reads the start of a song that's about to play, while a scan keeps off the drive.
+func (l *Library) warm(f io.ReadSeeker) {
+	l.opening.Add(1)
+	defer l.opening.Add(-1)
+	l.played.Store(time.Now().UnixMilli())
+	io.CopyN(io.Discard, f, 512<<10)
+	f.Seek(0, io.SeekStart)
+	l.played.Store(time.Now().UnixMilli())
+}
+
+// giveWay lets songs that play go first: a scan stops while one is opened, and reads no more than two
+// files at a time for some minutes after. At the end of the scan it doesn't wait.
+func (l *Library) giveWay(reader int, last <-chan struct{}) {
+	for {
+		ago := time.Since(time.UnixMilli(l.played.Load()))
+		if l.opening.Load() == 0 && ago > time.Second && (reader < 2 || ago > 5*time.Minute) {
+			return
+		}
+		select {
+		case <-last:
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 }
 
 // readerVersion goes up when songs are to be read again, because Europa understands more of them.
@@ -281,9 +312,15 @@ func (l *Library) scan() {
 	var nextMu sync.Mutex
 	fresh := 0 // files that had to be read
 	var wg sync.WaitGroup
-	for range min(8, max(2, runtime.NumCPU()/2)) {
+	last := make(chan struct{})
+	for n := range min(8, max(2, runtime.NumCPU()/2)) {
 		wg.Go(func() {
-			for j := range jobs {
+			for {
+				l.giveWay(n, last)
+				j, ok := <-jobs
+				if !ok {
+					return
+				}
 				id := trackID(j.path)
 				t, read := old[id], false
 				if t == nil || t.Mod != j.info.ModTime().Unix() || t.Size != j.info.Size() || t.Loose {
@@ -400,6 +437,7 @@ func (l *Library) scan() {
 		}
 	}
 	close(jobs)
+	close(last)
 	wg.Wait()
 	close(scanned)
 	<-told

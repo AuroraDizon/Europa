@@ -119,3 +119,4 @@ textarea{font:inherit;color:inherit;width:100%;padding:10px 12px;border:0;border
 @media(max-width:560px){#edit .top{flex-direction:column}#edit .fields{width:100%}}
 .out{color:var(--faint)}.out:hover{color:var(--bad)}#toast .btn{margin-left:14px;min-height:32px;padding:4px 12px}#toast.on:has(.btn){pointer-events:auto}
 @media(max-width:560px){.song-row:has(.out) time{display:none}}
+.btn.lit{color:var(--ice);box-shadow:inset 0 0 0 1.5px var(--ice)}

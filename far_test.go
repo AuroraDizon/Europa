@@ -426,3 +426,32 @@ func TestFriendsWithAnotherEuropa(t *testing.T) {
 		t.Error("the server got a friend")
 	}
 }
+
+func TestScanGivesWay(t *testing.T) {
+	l := openLibrary(t.TempDir(), func(string, any) {})
+	last, free := make(chan struct{}), func(reader int, last chan struct{}) bool {
+		done := make(chan struct{})
+		go func() { l.giveWay(reader, last); close(done) }()
+		select {
+		case <-done:
+			return true
+		case <-time.After(200 * time.Millisecond):
+			return false
+		}
+	}
+	if !free(0, last) || !free(7, last) {
+		t.Error("nothing plays")
+	}
+	l.warm(strings.NewReader("a song"))
+	if free(0, last) {
+		t.Error("a song was just opened")
+	}
+	l.played.Store(time.Now().Add(-time.Minute).UnixMilli())
+	if !free(1, last) || free(2, last) {
+		t.Error("two readers while something plays")
+	}
+	close(last)
+	if !free(7, last) {
+		t.Error("the end of a scan waited")
+	}
+}

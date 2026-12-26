@@ -72,6 +72,7 @@ export class WebEngine {
   balance(v) { this.bal = v; this.tune(); }
   eq(on, gains, pre = 0) { this.eqOn = on; this.gains = gains; this.pre = pre; this.tune(); }
   get playing() { return !this.one.paused && !this.one.ended; }
+  get waiting() { return this.playing && !!this.one.getAttribute('src') && this.one.readyState < 3; } // for more of the song to arrive
   get time() { return this.one.currentTime || 0; }
   get length() { const d = this.one.duration; return isFinite(d) ? d : 0; }
   bars() { if (!this.look) return null; this.data ||= new Uint8Array(1024); if (!this.playing) return null; this.look.getByteFrequencyData(this.data); return this.data; }

@@ -283,6 +283,9 @@ func (a *App) commonAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		}
 		w.Header().Set("Content-Type", mimes[strings.ToLower(filepath.Ext(p))])
 		w.Header().Set("Cache-Control", "private, max-age=3600")
+		if part := r.Header.Get("Range"); part == "" || strings.HasPrefix(part, "bytes=0-") {
+			a.lib.warm(f)
+		}
 		http.ServeContent(w, r, "", i.ModTime(), f)
 	case "GET cover":
 		b, kind := a.lib.cover(q.Get("id"), q.Get("s") == "small")
