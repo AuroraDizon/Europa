@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -76,6 +77,7 @@ type Library struct {
 	books  []string          // folders that were said to hold audiobooks
 	tracks map[string]*Track // by ID
 	edits  map[string]change // for files that can't hold them
+	notes  map[string]string // what the last scan says about each folder
 	busy   bool
 	found  int
 	cached []byte
@@ -120,6 +122,7 @@ func (l *Library) folders() []string {
 type folderRow struct {
 	Path string `json:"path"`
 	Book bool   `json:"book"`
+	Note string `json:"note,omitempty"`
 }
 
 func (l *Library) foldersNow() []folderRow {
@@ -127,7 +130,7 @@ func (l *Library) foldersNow() []folderRow {
 	defer l.mu.Unlock()
 	out := []folderRow{}
 	for _, d := range l.dirs {
-		out = append(out, folderRow{d, slices.ContainsFunc(l.books, func(b string) bool { return within(d, b) })})
+		out = append(out, folderRow{d, slices.ContainsFunc(l.books, func(b string) bool { return within(d, b) }), l.notes[d]})
 	}
 	return out
 }
@@ -210,6 +213,38 @@ func (l *Library) page() ([]byte, string) {
 		l.etag = `"` + hex.EncodeToString(h[:8]) + `"`
 	}
 	return l.cached, l.etag
+}
+
+func whyNot(err error) string {
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "This folder isn't there. Is its drive connected, and is the name spelled exactly like this?"
+	case errors.Is(err, fs.ErrPermission):
+		return "Europa isn't allowed to read this folder."
+	}
+	return "This folder can't be read."
+}
+
+func folderNote(songs, shut int, others map[string]int) string {
+	s := fmt.Sprintf("%d songs.", songs)
+	if songs == 1 {
+		s = "1 song."
+	} else if songs == 0 {
+		s = "No songs found."
+		if len(others) > 0 {
+			kinds := slices.SortedFunc(maps.Keys(others), func(a, b string) int { return cmp.Or(others[b]-others[a], strings.Compare(a, b)) })
+			for i, k := range kinds[:min(3, len(kinds))] {
+				kinds[i] = fmt.Sprintf("%d %s", others[k], cmp.Or(k, "without a kind"))
+			}
+			s += " Other files: " + strings.Join(kinds[:min(3, len(kinds))], ", ") + "."
+		} else if shut == 0 {
+			s += " It's empty."
+		}
+	}
+	if shut > 0 {
+		s += fmt.Sprintf(" Folders inside that Europa isn't allowed to read: %d.", shut)
+	}
+	return s
 }
 
 func (l *Library) watch() {
@@ -306,33 +341,63 @@ func (l *Library) scan() {
 			l.tell("scan", map[string]any{"busy": true, "found": n, "more": part != nil})
 		}
 	}()
+	roots, been := []string{}, map[string]bool{}
 	for _, d := range dirs {
-		if _, err := os.ReadDir(d); err != nil {
-			failed = append(failed, d)
-			continue
+		if r, err := filepath.EvalSymlinks(d); err == nil {
+			roots = append(roots, r)
 		}
-		filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
+	}
+	notes := map[string]string{}
+	for _, d := range dirs {
+		songs, shut, others := 0, 0, map[string]int{}
+		var walk func(string)
+		walk = func(in string) {
+			all, err := os.ReadDir(in)
 			if err != nil {
-				failed = append(failed, p)
-				return nil
-			}
-			if e.IsDir() {
-				if n := e.Name(); p != d && (strings.HasPrefix(n, ".") || strings.HasPrefix(n, "$") || n == "System Volume Information") {
-					return filepath.SkipDir
+				failed = append(failed, in)
+				if shut++; in == d {
+					notes[d] = whyNot(err)
 				}
-				return nil
 			}
-			if _, ok := mimes[strings.ToLower(filepath.Ext(p))]; !ok || strings.HasPrefix(e.Name(), "._") || strings.HasPrefix(e.Name(), ".europa-") || seen[p] {
-				return nil
+			for _, e := range all {
+				n, p := e.Name(), filepath.Join(in, e.Name())
+				folder := e.IsDir()
+				if e.Type()&fs.ModeSymlink != 0 { // a link to a folder is followed, once, unless its songs are found anyway
+					if i, err := os.Stat(p); err == nil && i.IsDir() {
+						real, err := filepath.EvalSymlinks(p)
+						if err != nil || been[real] || slices.ContainsFunc(roots, func(r string) bool { return within(real, r) || within(r, real) }) {
+							continue
+						}
+						been[real], folder = true, true
+					}
+				}
+				if folder {
+					if !strings.HasPrefix(n, ".") && !strings.HasPrefix(n, "$") && n != "System Volume Information" {
+						walk(p)
+					}
+					continue
+				}
+				ext := strings.ToLower(filepath.Ext(p))
+				if _, ok := mimes[ext]; !ok {
+					others[ext]++
+					continue
+				}
+				if strings.HasPrefix(n, "._") || strings.HasPrefix(n, ".europa-") || seen[p] {
+					continue
+				}
+				i, err := os.Stat(p)
+				if err != nil || !i.Mode().IsRegular() {
+					continue
+				}
+				seen[p] = true
+				songs++
+				jobs <- job{p, i}
 			}
-			i, err := os.Stat(p)
-			if err != nil || !i.Mode().IsRegular() {
-				return nil
-			}
-			seen[p] = true
-			jobs <- job{p, i}
-			return nil
-		})
+		}
+		walk(d)
+		if notes[d] == "" {
+			notes[d] = folderNote(songs, shut, others)
+		}
 	}
 	close(jobs)
 	wg.Wait()
@@ -345,7 +410,7 @@ func (l *Library) scan() {
 			next[id] = t
 		}
 	}
-	l.tracks, l.busy = next, false
+	l.tracks, l.busy, l.notes = next, false, notes
 	l.sortBooks()
 	err := l.keep()
 	n := len(next)

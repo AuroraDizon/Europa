@@ -295,3 +295,25 @@ func TestScanShowsParts(t *testing.T) {
 		t.Error("nothing was new")
 	}
 }
+
+func TestFolderNotesAndLinks(t *testing.T) {
+	l := openLibrary(t.TempDir(), func(string, any) {})
+	music, away, empty := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, p := range []string{filepath.Join(music, "a.mp3"), filepath.Join(away, "b.mp3"), filepath.Join(empty, "c.zip")} {
+		os.WriteFile(p, []byte("nothing"), 0o600)
+	}
+	os.Mkdir(filepath.Join(music, "in"), 0o700)
+	want := "1 song."
+	if os.Symlink(away, filepath.Join(music, "in", "link")) == nil && os.Symlink(music, filepath.Join(music, "in", "round")) == nil && os.Symlink(away, filepath.Join(music, "again")) == nil {
+		want = "2 songs."
+	} else {
+		t.Log("no links here")
+	}
+	gone := filepath.Join(music+"-gone", "x")
+	l.addFolders([]string{music, empty, gone})
+	l.scan()
+	f := l.foldersNow()
+	if f[0].Note != want || f[1].Note != "No songs found. Other files: 1 .zip." || !strings.Contains(f[2].Note, "isn't there") {
+		t.Errorf("%+v", f)
+	}
+}
