@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const appVersion = "1.1.0"
+const appVersion = "1.1.1"
 
 const firstPort = 47961 // the window's; other computers use sharePort
 
@@ -208,7 +208,7 @@ func printCode(ans answer, full bool) {
 		fmt.Printf("Address:  %s   (%s)\n", x.URL, x.About)
 	}
 	if full {
-		fmt.Println("\nType both into Europa on your other computer, in Settings under “Another Europa”.\nThat computer may then also add folders, edit songs and use your friends list here.")
+		fmt.Println("\nType both into Europa on your other computer, in Settings under “Another Europa”.\nThat computer may then also add folders and edit songs here.")
 	}
 	fmt.Println()
 }

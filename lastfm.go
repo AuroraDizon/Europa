@@ -78,7 +78,7 @@ func (h *Heard) heard(id string, at int64, now bool) {
 	linked := h.Session != "" && artist != ""
 	if now {
 		h.mu.Unlock()
-		h.app.friends.playing("music", t.Title, t.by(), t.Length)
+		h.app.friends.playing("music", t.Title, t.by(), t.Length, nil)
 		if linked {
 			go h.call("track.updateNowPlaying", h.about(w, ""), true)
 		}

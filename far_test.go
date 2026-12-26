@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -44,7 +45,7 @@ func TestAnotherEuropa(t *testing.T) {
 	if v.Far == nil || v.Far.Full || v.Settings["queue"] != nil || v.Settings["volume"] != .5 {
 		t.Fatalf("%+v", v)
 	}
-	for _, x := range []string{"GET folders", "GET live", "GET share", "POST edit", "POST friends/invite", "GET lastfm"} {
+	for _, x := range []string{"GET folders", "GET live", "GET share", "POST edit", "GET lastfm"} {
 		m, w, _ := strings.Cut(x, " ")
 		if w == "live" { // this one is the window's own
 			continue
@@ -185,7 +186,7 @@ func TestAnotherEuropa(t *testing.T) {
 			t.Error(x, s)
 		}
 	}
-	for _, x := range []string{"POST quit", "POST update/now", "POST skins/add?name=x", "POST autostart?on=1", "POST far/leave", "GET opened", "GET settings-x"} {
+	for _, x := range []string{"POST quit", "POST update/now", "POST skins/add?name=x", "POST autostart?on=1", "POST far/leave", "POST friends/invite", "POST friends/say", "GET opened", "GET settings-x"} {
 		m, w, _ := strings.Cut(x, " ")
 		if s := (client{t, srv.URL, &http.Client{}, key}).do(m, w, nil, nil); s != 404 {
 			t.Error("another computer could", x, s)
@@ -315,5 +316,113 @@ func TestFolderNotesAndLinks(t *testing.T) {
 	f := l.foldersNow()
 	if f[0].Note != want || f[1].Note != "No songs found. Other files: 1 .zip." || !strings.Contains(f[2].Note, "isn't there") {
 		t.Errorf("%+v", f)
+	}
+}
+
+// Friends stay ours while another Europa's music is shown, and can hear and see what's shared of it.
+func TestFriendsWithAnotherEuropa(t *testing.T) {
+	a, ca, _ := start(t)
+	b, cb, _ := start(t)
+	s, cs, _ := start(t) // the server with the music
+	for i, x := range []*App{a, b, s} {
+		srv := httptest.NewServer(http.HandlerFunc(x.share.serve))
+		t.Cleanup(srv.Close)
+		x.share.mu.Lock()
+		x.share.On = true
+		x.share.mu.Unlock()
+		x.friends.mu.Lock()
+		x.friends.Me.Address, x.friends.Me.Name = srv.URL, []string{"Wren", "Theo", "Server"}[i]
+		x.friends.mu.Unlock()
+	}
+	var link struct{ Link string }
+	ca.do("POST", "friends/invite", nil, &link)
+	if n := cb.do("POST", "friends/add", map[string]string{"link": link.Link}, nil); n != 200 {
+		t.Fatal(n)
+	}
+	var ls libraryPage
+	cs.do("GET", "library", nil, &ls)
+	id := ls.Tracks[1].ID
+	var list Playlist
+	cs.do("POST", "playlists/save", Playlist{Name: "Of the server", Tracks: []string{id}}, &list)
+	s.videos.Videos = []video{{ID: "aaaaaaaaaaa", Title: "Ice", By: "Mara"}}
+	s.videos.Lists = []Playlist{{ID: "films", Name: "Films", Tracks: []string{"aaaaaaaaaaa"}}}
+
+	if n := ca.do("POST", "far/connect", map[string]string{"url": s.friends.Me.Address, "code": s.share.newCode(true)}, nil); n != 200 {
+		t.Fatal(n)
+	}
+	var mine struct {
+		ID      string
+		Friends []struct{ ID, Name string }
+	}
+	ca.do("GET", "friends", nil, &mine)
+	if mine.ID != a.friends.myID() || len(mine.Friends) != 1 || mine.Friends[0].Name != "Theo" {
+		t.Fatalf("%+v", mine)
+	}
+	aID, bID := a.friends.myID(), b.friends.myID()
+
+	ca.do("POST", "friends/share?kind=music&on=1&list="+list.ID, nil, nil)
+	ca.do("POST", "friends/share?kind=video&on=1&list=films&id="+bID, nil, nil)
+	ca.do("POST", "friends/now", map[string]any{"kind": "music", "title": "Pwyll", "by": "Wren", "left": 200, "note": true}, nil)
+	a.friends.mu.Lock()
+	a.friends.onNote.At -= 40 // it played for a while
+	a.friends.mu.Unlock()
+	ca.do("POST", "friends/now", map[string]any{}, nil)
+	a.friends.lookAgain()
+	p := a.friends.mine(bID)
+	if len(p.Lists) != 2 || p.Lists[0].Items[0].Title != "Pwyll" || p.Lists[1].Items[0].ID != "aaaaaaaaaaa" || !p.Lists[1].To || len(p.Songs) != 1 || p.Songs[0].Title != "Pwyll" {
+		t.Fatalf("%+v", p)
+	}
+	if q := a.friends.mine("somebody"); len(q.Lists) != 1 {
+		t.Error("a playlist for one friend was shown to another")
+	}
+	var there page
+	if cb.do("GET", "friends/page?id="+aID, nil, &there); len(there.Lists) != 2 {
+		t.Errorf("%+v", there)
+	}
+
+	// a song of the server, heard together: only while it's opened, whole and in part
+	var whole, sealed []byte
+	cs.do("GET", "audio?id="+id, nil, &whole)
+	if n := cb.do("GET", "friends/audio?f="+aID+"&id="+id, nil, nil); n != 403 {
+		t.Error("not opened", n)
+	}
+	ca.do("POST", "friends/open", map[string]any{"to": []string{bID}, "songs": []string{id}}, nil)
+	if n := cb.do("GET", "friends/audio?f="+aID+"&id="+id, nil, &sealed); n != 200 || !bytes.Equal(whole, sealed) {
+		t.Error("whole song", n, len(whole), len(sealed))
+	}
+	req, _ := http.NewRequest("GET", cb.base+"/api/friends/audio?f="+aID+"&id="+id, nil)
+	req.Header.Set("Origin", cb.base)
+	req.Header.Set("Range", "bytes=1001-")
+	r, err := cb.c.Do(req)
+	if err != nil || r.StatusCode != 206 {
+		t.Fatal(err, r.StatusCode)
+	}
+	part, _ := io.ReadAll(r.Body)
+	r.Body.Close()
+	if !bytes.Equal(part, whole[1001:]) {
+		t.Error("part of a song", len(part))
+	}
+
+	// a friend's playlist is saved with the music that's shown
+	var l libraryPage
+	cb.do("GET", "library", nil, &l)
+	q, _ := b.lists.save(Playlist{Name: "Theo's", Tracks: []string{l.Tracks[0].ID}})
+	cb.do("POST", "friends/share?kind=music&on=1&list="+q.ID, nil, nil)
+	var got takenList
+	a.friends.mu.Lock()
+	clear(a.friends.pages)
+	a.friends.mu.Unlock()
+	if n := ca.do("POST", "friends/take?id="+bID+"&list="+q.ID, nil, &got); n != 200 || got.Have != 1 || len(s.lists.all()) != 2 || len(a.lists.all()) != 0 {
+		t.Error(n, got, len(s.lists.all()), len(a.lists.all()))
+	}
+
+	// back with our own music, all of it is still there
+	ca.do("POST", "far/leave", nil, nil)
+	ca.do("GET", "friends", nil, &mine)
+	if p := a.friends.mine(bID); len(mine.Friends) != 1 || len(p.Lists) != 2 || len(p.Songs) != 1 {
+		t.Errorf("%+v", p)
+	}
+	if len(s.friends.Friends) != 0 {
+		t.Error("the server got a friend")
 	}
 }

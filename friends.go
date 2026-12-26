@@ -25,6 +25,7 @@ import (
 	"image"
 	"image/jpeg"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -65,6 +66,9 @@ type friendsFile struct {
 	Friends []*friend            `json:"friends"`
 	Invites map[string]time.Time `json:"invites"`
 	Shared  map[string]bool      `json:"shared"` // playlists friends may see: "music:ID" or "video:ID"
+
+	FarLists []farList `json:"farLists,omitempty"`
+	Recent   []recent  `json:"recent,omitempty"`
 }
 
 // item is a song or video as friends see it.
@@ -138,6 +142,8 @@ type Friends struct {
 	priv   *ecdh.PrivateKey
 	lines  map[string]*line
 	on     *nowOn
+	onNote *recent // what plays from another Europa, and since when
+	farMu  sync.Mutex
 	nonces map[string]time.Time
 	pages  map[string][]byte // what was fetched, by friend, thing and version
 }
@@ -273,6 +279,7 @@ func (f *Friends) mine(to string) page {
 	for k := range f.Shared {
 		shared[k] = true
 	}
+	elsewhere, played := slices.Clone(f.FarLists), slices.Clone(f.Recent)
 	f.mu.Unlock()
 	p.Address = ""
 	if !p.HideMusic {
@@ -324,7 +331,35 @@ func (f *Friends) mine(to string) page {
 			p.Lists = append(p.Lists, s)
 		}
 	}
+	for _, l := range elsewhere {
+		k := l.Kind + ":" + l.ID
+		if one := shared[k+":"+to]; shared[k] || one {
+			l.To = one
+			p.Lists = append(p.Lists, l.sharedList)
+		}
+	}
+	for _, x := range played {
+		if x.Kind == "video" && !p.HideVideos {
+			p.Videos = append(p.Videos, x.item)
+		} else if x.Kind == "music" && !p.HideMusic {
+			p.Songs = append(p.Songs, x.item)
+		}
+	}
+	p.Songs, p.Videos = newest(p.Songs), newest(p.Videos)
 	return p
+}
+
+// newest puts the last ten first, each once.
+func newest(l []item) []item {
+	slices.SortStableFunc(l, func(a, b item) int { return int(b.At - a.At) })
+	seen, out := map[string]bool{}, []item{}
+	for _, x := range l {
+		if k := x.ID + "\n" + x.Title + "\n" + x.By; !seen[k] && len(out) < 10 {
+			seen[k] = true
+			out = append(out, x)
+		}
+	}
+	return out
 }
 
 func (t Track) by() string {
@@ -347,8 +382,17 @@ func (f *Friends) base(to string) talk {
 }
 
 // playing says what's on now, for friends to see; an empty title says nothing is.
-func (f *Friends) playing(kind, title, by string, left float64) {
+func (f *Friends) playing(kind, title, by string, left float64, note *recent) {
 	f.mu.Lock()
+	if x := f.onNote; x != nil && (note == nil || note.Title != x.Title || note.By != x.By) && time.Now().Unix()-x.At >= 30 {
+		f.Recent = append(f.Recent, *x) // long enough to count
+		f.Recent = f.Recent[max(0, len(f.Recent)-60):]
+		f.keep()
+	}
+	if x := f.onNote; x != nil && note != nil && note.Title == x.Title && note.By == x.By {
+		note = x
+	}
+	f.onNote = note
 	was := f.on
 	f.on = nil
 	if title != "" {
@@ -697,6 +741,10 @@ func (f *Friends) audio(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
 		return
 	}
+	if f.app.far.now().URL != "" {
+		f.farAudio(w, r, l.key, id, q.Get("cover") != "")
+		return
+	}
 	t, ok := f.app.lib.get(id)
 	if !ok {
 		w.WriteHeader(404)
@@ -1037,7 +1085,10 @@ func (f *Friends) windowAPI(w http.ResponseWriter, r *http.Request, what string)
 		err := f.keep()
 		f.mu.Unlock()
 		f.wake()
+		go f.lookAgain()
 		done(w, err)
+	case "POST friends/sharing": // friends need a way in
+		done(w, f.app.share.set(true, 0))
 	case "POST friends/take":
 		out, err := f.takeList(id, q.Get("list"))
 		if err != nil {
@@ -1082,14 +1133,22 @@ func (f *Friends) windowAPI(w http.ResponseWriter, r *http.Request, what string)
 		f.hear(w, r, q.Get("f"), id, true)
 	case "POST friends/now":
 		var n struct {
-			Kind, Title, By string
-			Left            float64
+			Kind, Title, By, ID string
+			Left                float64
+			Note                bool // it comes from another Europa, and is worth remembering
 		}
 		if err := read(r, &n); err != nil {
 			done(w, err)
 			return true
 		}
-		f.playing(n.Kind, clip(n.Title, 200), clip(n.By, 200), n.Left)
+		var x *recent
+		if n.Note && f.app.far.now().URL != "" && n.Title != "" && (n.Kind == "music" || n.Kind == "video" && videoID.MatchString(n.ID)) {
+			x = &recent{n.Kind, item{Title: clip(n.Title, 200), By: clip(n.By, 200), At: time.Now().Unix()}}
+			if n.Kind == "video" {
+				x.ID = n.ID
+			}
+		}
+		f.playing(n.Kind, clip(n.Title, 200), clip(n.By, 200), n.Left, x)
 		done(w, nil)
 	default:
 		return false
@@ -1180,6 +1239,9 @@ func (f *Friends) takeList(id, list string) (out takenList, err error) {
 	}
 	l := p.Lists[i]
 	out = takenList{Kind: l.Kind, Name: l.Name}
+	if f.app.far.now().URL != "" {
+		return f.takeFar(l, out)
+	}
 	if l.Kind == "video" {
 		v := f.app.videos
 		v.mu.Lock()
@@ -1199,14 +1261,30 @@ func (f *Friends) takeList(id, list string) (out takenList, err error) {
 		return out, v.keep()
 	}
 	lib := f.app.lib
-	have := map[string][]*Track{}
 	lib.mu.Lock()
-	for _, t := range lib.tracks {
+	songs := slices.Collect(maps.Values(lib.tracks))
+	lib.mu.Unlock()
+	n := Playlist{Name: l.Name}
+	if n.Tracks, out.Missing = matching(songs, l.Items); len(n.Tracks) == 0 {
+		return out, errNoneHere
+	}
+	out.Have = len(n.Tracks)
+	n, err = f.app.lists.save(n)
+	out.ID = n.ID
+	f.app.tell("playlists", nil)
+	return out, err
+}
+
+var errNoneHere = errors.New("None of these songs are in your library. You can still hear them by listening together.")
+
+// matching finds a friend's songs among ours.
+func matching(songs []*Track, want []item) (ids []string, missing int) {
+	have := map[string][]*Track{}
+	for _, t := range songs {
 		k := plainWords(t.Title)
 		have[k] = append(have[k], t)
 	}
-	n := Playlist{Name: l.Name}
-	for _, x := range l.Items {
+	for _, x := range want {
 		best := ""
 		for _, t := range have[plainWords(x.Title)] {
 			d := t.Length - x.Len
@@ -1216,17 +1294,10 @@ func (f *Friends) takeList(id, list string) (out takenList, err error) {
 			}
 		}
 		if best == "" {
-			out.Missing++
+			missing++
 		} else {
-			n.Tracks = append(n.Tracks, best)
+			ids = append(ids, best)
 		}
 	}
-	lib.mu.Unlock()
-	if out.Have = len(n.Tracks); out.Have == 0 {
-		return out, errors.New("None of these songs are in your library. You can still hear them by listening together.")
-	}
-	n, err = f.app.lists.save(n)
-	out.ID = n.ID
-	f.app.tell("playlists", nil)
-	return out, err
+	return
 }

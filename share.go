@@ -199,9 +199,7 @@ func plain(code string) string {
 // What Europa on another computer may do besides what phones can, when its code was made for that.
 var fullThings = map[string]bool{"GET live": true, "GET folders": true, "POST folders/add": true, "POST folders/remove": true, "POST playlists/import": true, "GET edit": true, "POST edit": true,
 	"GET share": true, "POST share": true, "POST share/code": true, "GET share/qr": true, "POST share/remove": true,
-	"GET lastfm": true, "POST lastfm/connect": true, "POST lastfm/finish": true, "POST lastfm/leave": true,
-	"POST friends/invite": true, "POST friends/add": true, "POST friends/remove": true, "POST friends/profile": true, "POST friends/pic": true, "POST friends/share": true, "POST friends/take": true,
-	"POST friends/say": true, "POST friends/open": true, "GET friends/audio": true, "GET friends/cover": true, "POST friends/now": true}
+	"GET lastfm": true, "POST lastfm/connect": true, "POST lastfm/finish": true, "POST lastfm/leave": true}
 
 type farKey struct{}
 

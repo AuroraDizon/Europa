@@ -1,7 +1,7 @@
 package main
 
 // Another Europa's music in this window: this program keeps its own window, small player, looks and updates,
-// and passes everything else on to the Europa it's connected to. That one knows this computer by a key, like
+// and friends list (farfriends.go), and passes everything else on to the Europa it's connected to. That one knows this computer by a key, like
 // a phone's (share.go).
 
 import (
@@ -86,13 +86,13 @@ var ownThings = map[string]bool{"GET settings": true, "POST settings": true, "GE
 	"POST videos/open": true, "POST lastfm/page": true, "GET skins": true, "GET skin": true, "POST skins/add": true, "POST skins/delete": true, "GET update": true, "POST update/look": true, "POST update/now": true}
 
 // What the window is told by this program itself; the rest is about this computer's music, which isn't shown.
-var ownEvents = map[string]bool{"update": true, "bye": true, "quit": true, "do": true, "opened": true, "far": true}
+var ownEvents = map[string]bool{"update": true, "bye": true, "quit": true, "do": true, "opened": true, "far": true, "friends": true, "friend": true}
 
 // What the other Europa's window would be told, and ours too.
-var farEvents = map[string]bool{"scan": true, "playlists": true, "videos": true, "podcasts": true, "radio": true, "friends": true, "friend": true, "share": true, "lastfm": true, "played": true}
+var farEvents = map[string]bool{"scan": true, "playlists": true, "videos": true, "podcasts": true, "radio": true, "share": true, "lastfm": true, "played": true}
 
 // What belongs to one library, and is kept apart for each. The other settings are the same for both.
-var farSettings = []string{"queue", "base", "i", "at", "ctx", "asked"}
+var farSettings = []string{"queue", "base", "i", "at", "ctx"}
 
 func (f *Far) api(w http.ResponseWriter, r *http.Request, what string) bool {
 	switch r.Method + " " + what {
@@ -133,7 +133,7 @@ func (f *Far) api(w http.ResponseWriter, r *http.Request, what string) bool {
 		return true
 	}
 	c := f.now()
-	if c.URL == "" || ownThings[r.Method+" "+what] {
+	if c.URL == "" || ownThings[r.Method+" "+what] || what == "friends" || strings.HasPrefix(what, "friends/") {
 		return false
 	}
 	if q := r.URL.Query(); r.Method == "GET" && (what == "audio" || what == "cover") && strings.HasPrefix(q.Get("id"), farOwn) {
@@ -316,6 +316,7 @@ func (f *Far) listen(ctx context.Context, c connection) {
 				f.app.tell("far", map[string]bool{"ok": true})
 			}
 			pause, lost = time.Second, false
+			go f.app.friends.lookAgain()
 			f.hear(res.Body, stop)
 		}
 		if err == nil {
@@ -356,6 +357,9 @@ func (f *Far) hear(from io.Reader, stop func()) {
 			name = s
 		} else if s, ok := strings.CutPrefix(in.Text(), "data: "); ok && farEvents[name] && json.Valid([]byte(s)) {
 			f.app.send(event{name, json.RawMessage(s)})
+			if name == "playlists" || name == "videos" {
+				go f.app.friends.lookAgain()
+			}
 			name = ""
 		}
 	}

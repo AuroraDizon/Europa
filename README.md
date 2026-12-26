@@ -16,6 +16,7 @@ Europa is part of the [Solless solar system](https://auroradizon.github.io) of a
 
 - **Play your files:** FLAC, MP3, WAV, OGG, Opus, M4A/AAC, Apple Lossless, WMA, AIFF and more, in track order. Playlists, queue, shuffle, loop, and a ten-band equalizer. Edit titles, artists, covers and whole tracklists.
 - **Your music on your phone:** the Android app plays from your computer, goes on with the screen off, and can keep songs for when there's no connection. It has a home screen widget too.
+- **One library, every computer:** run Europa on a server, and play its music in Europa's window on your PC. Your own songs and your friends list stay yours, and switching takes one press.
 - **CDs:** copy a CD to FLAC, WAV or MP3 with names and cover filled in, and burn music CDs that play in any CD player.
 - **Friends:** profiles with pictures and banners, shared playlists, and listening or watching together. The computers talk straight to each other.
 - **Music videos, podcasts, audiobooks and radio,** each with a place of its own.
@@ -114,9 +115,9 @@ On Windows, turn on *Start with Windows* in Settings. Other computers can open t
 
 ### Europa on one computer, the music on another
 
-With Europa installed on both, the window on one can play the music of the other: choose **Connect to another Europa** in Settings, and type the address and a code. The library, playlists, videos, podcasts, radio and friends then come from there; the window's looks, the small player and the updates stay your own. No shared folders are needed. *Use this computer's music* in Settings switches to your own songs, and one press goes back again.
+With Europa installed on both, the window on one can play the music of the other: choose **Connect to another Europa** in Settings, and type the address and a code. The library, playlists, videos, podcasts and radio then come from there; your friends list, the window's looks, the small player and the updates stay your own. No shared folders are needed. *Use this computer's music* in Settings switches to your own songs, and one press goes back again.
 
-Make the code with `--pair-computer`, or on a computer with a window under **Phone** › *Make a code for a computer*. That computer may then also add folders, edit songs, use your friends list, set up Last.fm and connect other devices, so make one only for a computer of your own. With an ordinary code it can play everything and make playlists. CDs work with a computer's own music only.
+Make the code with `--pair-computer`, or on a computer with a window under **Phone** › *Make a code for a computer*. That computer may then also add folders, edit songs, set up Last.fm and connect other devices, so make one only for a computer of your own. With an ordinary code it can play everything and make playlists. CDs work with a computer's own music only.
 
 ## Last.fm
 
@@ -131,7 +132,7 @@ Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) 
 Go 1.27 or newer. In PowerShell set `$env:GOOS` and so on instead of writing them in front.
 
 ```sh
-python tools/winres.py europa.ico 1.1.0
+python tools/winres.py europa.ico 1.1.1
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o dist/Europa.exe .
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa-linux .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/europa-arm64 .
@@ -140,7 +141,7 @@ go test .
 
 Android: see the top of `android/build.sh`. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
 
-Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.1.0 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
+Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.1.1 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
 
 ## Reporting problems
 
