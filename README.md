@@ -94,7 +94,8 @@ On a Linux computer without a screen:
 
 ```sh
 ./europa-linux --server --music /srv/music     # shares on port 47960; --port changes that
-./europa-linux --pair                          # prints a code for a phone or another computer
+./europa-linux --pair                          # prints a code for a phone or a browser
+./europa-linux --pair-computer                 # prints a code for Europa on another computer
 ```
 
 To start it with the computer, put this in `~/.config/systemd/user/europa.service` (with your own places), then run `systemctl --user enable --now europa` and `sudo loginctl enable-linger $USER`:
@@ -111,6 +112,12 @@ WantedBy=default.target
 
 On Windows, turn on *Start with Windows* in Settings. Other computers can open the same address in a browser.
 
+### Europa on one computer, the music on another
+
+With Europa installed on both, the window on one can play the music of the other: choose **Connect to another Europa** in Settings, and type the address and a code. The library, playlists, videos, podcasts, radio and friends then come from there; the window's looks, the small player and the updates stay your own. No shared folders are needed. *Use this computer's music* in Settings goes back.
+
+Make the code with `--pair-computer`, or on a computer with a window under **Phone** › *Make a code for a computer*. That computer may then also add folders, edit songs, use your friends list, set up Last.fm and connect other devices, so make one only for a computer of your own. With an ordinary code it can play everything and make playlists. CDs work with a computer's own music only.
+
 ## Last.fm
 
 In Settings, get a free key from Last.fm (any name, callback address empty), copy the two codes to Europa and press **Connect**.
@@ -124,7 +131,7 @@ Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) 
 Go 1.27 or newer. In PowerShell set `$env:GOOS` and so on instead of writing them in front.
 
 ```sh
-python tools/winres.py europa.ico 1.0.0
+python tools/winres.py europa.ico 1.1.0
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o dist/Europa.exe .
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa-linux .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/europa-arm64 .
@@ -133,7 +140,7 @@ go test .
 
 Android: see the top of `android/build.sh`. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
 
-Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.0.0 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
+Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.1.0 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
 
 ## Reporting problems
 

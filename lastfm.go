@@ -236,6 +236,8 @@ func (h *Heard) send() {
 }
 
 // api: phones and other computers report what they play; only the window can connect an account.
+const lastfmYes = "https://www.last.fm/api/auth/?"
+
 func (h *Heard) api(w http.ResponseWriter, r *http.Request, what string, window bool) bool {
 	switch r.Method + " " + what {
 	case "POST heard":
@@ -297,7 +299,12 @@ func (h *Heard) api(w http.ResponseWriter, r *http.Request, what string, window 
 		h.token = v.Token
 		save(h.dir, "lastfm", h.lastfmFile)
 		h.mu.Unlock()
-		openWeb("https://www.last.fm/api/auth/?api_key=" + url.QueryEscape(key) + "&token=" + url.QueryEscape(v.Token))
+		page := lastfmYes + "api_key=" + url.QueryEscape(key) + "&token=" + url.QueryEscape(v.Token)
+		if fromFar(r) { // it opens on the computer that asked
+			reply(w, 200, map[string]string{"page": page})
+			return true
+		}
+		openWeb(page)
 		reply(w, 200, h.state())
 	case "POST lastfm/finish":
 		h.mu.Lock()

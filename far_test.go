@@ -1,0 +1,252 @@
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"image"
+	"image/png"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAnotherEuropa(t *testing.T) {
+	b, bc, music := start(t) // the one with the music
+	a, ac, _ := start(t)     // the window we sit at
+	here := func() string { return fmt.Sprint(len(a.lib.dirs), len(a.lists.all())) }
+	was := here()
+	srv := httptest.NewServer(http.HandlerFunc(b.share.serve))
+	defer srv.Close()
+	type cfg struct {
+		Settings map[string]any
+		Far      *struct {
+			URL  string
+			Full bool
+		}
+	}
+	ac.do("POST", "settings", map[string]any{"volume": .5, "queue": []string{"own"}, "i": 0}, nil)
+
+	if s := ac.do("POST", "far/connect", map[string]string{"url": srv.URL, "code": "AAAA-AAAA"}, nil); s != 400 {
+		t.Fatal("wrong code", s)
+	}
+	// an ordinary code: what a phone can do, and no more
+	if s := ac.do("POST", "far/connect", map[string]string{"url": srv.URL + "/", "code": b.share.newCode(false)}, nil); s != 200 {
+		t.Fatal(s)
+	}
+	var v cfg
+	ac.do("GET", "settings", nil, &v)
+	if v.Far == nil || v.Far.Full || v.Settings["queue"] != nil || v.Settings["volume"] != .5 {
+		t.Fatalf("%+v", v)
+	}
+	for _, x := range []string{"GET folders", "GET live", "GET share", "POST edit", "POST friends/invite", "GET lastfm"} {
+		m, w, _ := strings.Cut(x, " ")
+		if w == "live" { // this one is the window's own
+			continue
+		}
+		if s := ac.do(m, w, nil, nil); s != 404 {
+			t.Error("with an ordinary code", x, s)
+		}
+	}
+	// a code for another computer
+	full := b.share.newCode(true)
+	br := client{t, srv.URL, &http.Client{}, " "}
+	if s := br.do("POST", "pair", map[string]any{"code": full, "cookie": true}, nil); s != 403 {
+		t.Error("a browser got a computer's rights", s)
+	}
+	if s := ac.do("POST", "far/connect", map[string]string{"url": srv.URL, "code": full}, nil); s != 200 {
+		t.Fatal(s)
+	}
+	key := a.far.now().Key
+	br.key = ""
+	req, _ := http.NewRequest("GET", srv.URL+"/api/folders", nil)
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	req.AddCookie(&http.Cookie{Name: "europa_key", Value: key})
+	if r, _ := http.DefaultClient.Do(req); r.StatusCode != 404 {
+		t.Error("full rights through a cookie", r.StatusCode)
+	}
+
+	// changes there arrive here
+	req, _ = http.NewRequest("GET", ac.base+"/api/live", nil)
+	line, err := ac.c.Do(req)
+	if err != nil || line.StatusCode != 200 {
+		t.Fatal(err)
+	}
+	defer line.Body.Close()
+	heard := make(chan string, 50)
+	go func() {
+		for in := bufio.NewScanner(line.Body); in.Scan(); {
+			if n, ok := strings.CutPrefix(in.Text(), "event: "); ok {
+				heard <- n
+			}
+		}
+	}()
+	expect := func(want string) {
+		t.Helper()
+		for late := time.After(5 * time.Second); ; {
+			select {
+			case n := <-heard:
+				if n == want {
+					return
+				}
+			case <-late:
+				t.Fatal("didn't hear", want)
+			}
+		}
+	}
+	for i := 0; ; i++ {
+		b.mu.Lock()
+		n, w := len(b.lines), len(b.windows)
+		b.mu.Unlock()
+		if w != 0 {
+			t.Fatal("counted as a window there")
+		}
+		if n == 1 {
+			break
+		}
+		if i > 50 {
+			t.Fatal("no line")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	var l libraryPage
+	ac.do("GET", "library", nil, &l)
+	if len(l.Tracks) != 3 || b.lib.tracks[l.Tracks[0].ID] == nil {
+		t.Fatal("not the other library", l)
+	}
+	id := l.Tracks[1].ID
+	req, _ = http.NewRequest("GET", ac.base+"/api/audio?id="+id, nil)
+	req.Header.Set("Range", "bytes=4-13")
+	req.Header.Set("Origin", ac.base)
+	r, _ := ac.c.Do(req)
+	if r.StatusCode != 206 || r.ContentLength != 10 || len(r.Header["Cache-Control"]) != 1 || r.Header.Get("Content-Security-Policy") == "" || len(r.Header["X-Frame-Options"]) != 1 {
+		t.Error("audio", r.StatusCode, r.Header)
+	}
+	r.Body.Close()
+	bc.do("POST", "playlists/save", Playlist{Name: "There", Tracks: []string{id}}, nil)
+	expect("playlists")
+	ac.do("POST", "playlists/save", Playlist{Name: "From here", Tracks: []string{id}}, nil)
+	if len(b.lists.all()) != 2 || here() != was {
+		t.Error("the playlist went to the wrong place", len(b.lists.all()), here(), was)
+	}
+	a.tell("playlists", nil) // our own library's news stays quiet
+	a.tell("update", nil)
+	if n := <-heard; n != "playlists" {
+		t.Error(n)
+	}
+	if n := <-heard; n != "update" {
+		t.Error("our own library spoke:", n)
+	}
+
+	// folders are typed, songs can be edited, sharing can't be turned off from here
+	var add struct {
+		Type  bool
+		Added string
+	}
+	ac.do("POST", "folders/add", nil, &add)
+	if !add.Type {
+		t.Error("a folder chooser there")
+	}
+	more := t.TempDir()
+	ac.do("POST", "folders/add?path="+filepath.ToSlash(more), nil, &add)
+	if add.Added == "" || len(b.lib.foldersNow()) != 2 || here() != was {
+		t.Error("folder", add, here())
+	}
+	expect("scan")
+	if s := ac.do("POST", "edit", map[string]any{"songs": map[string]any{id: map[string]string{"t": "Pwyll at dawn"}}}, nil); s != 200 {
+		t.Error("edit", s)
+	}
+	if x, _ := b.lib.get(id); x.Title != "Pwyll at dawn" {
+		t.Error(x.Title, music)
+	}
+	var pic bytes.Buffer
+	png.Encode(&pic, image.NewGray(image.Rect(0, 0, 300, 300)))
+	os.WriteFile(filepath.Join(music, "cover.png"), pic.Bytes(), 0o600)
+	b.lib.mu.Lock()
+	b.lib.tracks[id].Cover = true
+	b.lib.mu.Unlock()
+	if n := len(a.far.get("cover?s=small&id=" + id)); n == 0 {
+		t.Error("no cover comes through")
+	}
+	if r, _, _, _ := a.popPicture(popState{Song: id}).At(9, 9).RGBA(); r > 0x300 {
+		t.Error("the small player shows another cover", r)
+	}
+	if s := ac.do("POST", "share?on=0", nil, nil); s != 409 {
+		t.Error("cut itself off", s)
+	}
+	for _, x := range []string{"POST disc/eject", "GET disc/drives", "POST show?id=" + id} {
+		m, w, _ := strings.Cut(x, " ")
+		if s := ac.do(m, w, nil, nil); s != 409 {
+			t.Error(x, s)
+		}
+	}
+	for _, x := range []string{"POST quit", "POST update/now", "POST skins/add?name=x", "POST autostart?on=1", "POST far/leave", "GET opened", "GET settings-x"} {
+		m, w, _ := strings.Cut(x, " ")
+		if s := (client{t, srv.URL, &http.Client{}, key}).do(m, w, nil, nil); s != 404 {
+			t.Error("another computer could", x, s)
+		}
+	}
+
+	// a song opened here from a folder still plays from here
+	var own string
+	for _, x := range a.lib.tracks {
+		own = x.Path
+	}
+	a.open([]string{own})
+	var o []Track
+	ac.do("GET", "opened", nil, &o)
+	if len(o) != 1 || !strings.HasPrefix(o[0].ID, farOwn) {
+		t.Fatal(o)
+	}
+	if s := ac.do("GET", "audio?id="+o[0].ID, nil, nil); s != 200 {
+		t.Error("own song", s)
+	}
+
+	// each library has its own queue; the volume is the same
+	ac.do("POST", "settings", map[string]any{"volume": .7, "queue": []string{"far"}, "i": 0}, nil)
+	v = cfg{}
+	ac.do("GET", "settings", nil, &v)
+	if fmt.Sprint(v.Settings["queue"]) != "[far]" || !v.Far.Full {
+		t.Errorf("%+v", v)
+	}
+	if again := openFar(a); again.now().Key != key {
+		t.Error("not kept")
+	}
+
+	b.share.remove(b.share.state().Devices[1].ID)
+	if s := ac.do("GET", "library", nil, nil); s != 410 {
+		t.Error("still in", s)
+	}
+	srv.CloseClientConnections()
+	srv.Close()
+	if s := ac.do("GET", "library", nil, nil); s != 503 {
+		t.Error("gone", s)
+	}
+	if s := ac.do("POST", "far/leave", nil, nil); s != 200 {
+		t.Error(s)
+	}
+	v = cfg{}
+	ac.do("GET", "settings", nil, &v)
+	if v.Far != nil || fmt.Sprint(v.Settings["queue"]) != "[own]" || v.Settings["volume"] != .7 {
+		t.Errorf("%+v", v)
+	}
+	if _, err := os.Stat(filepath.Join(a.dir, "connection.json")); err == nil {
+		t.Error("the key stayed")
+	}
+	ac.do("GET", "library", nil, &l)
+	if a.lib.tracks[l.Tracks[0].ID] == nil {
+		t.Error("not our own library again")
+	}
+}
+
+func TestFarAddress(t *testing.T) {
+	for in, want := range map[string]string{"10.0.0.2": "http://10.0.0.2:47960", " http://box:5000/#AB ": "http://box:5000", "https://music.example.com/x": "https://music.example.com", "": "", "file:///etc": "", "http://a:b@c": ""} {
+		if got, _ := farAddress(in); got != want {
+			t.Errorf("%q: %q", in, got)
+		}
+	}
+}

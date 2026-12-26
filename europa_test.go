@@ -773,7 +773,7 @@ func TestLibraryAndSharing(t *testing.T) {
 	if s := ph.do("GET", "library", nil, nil); s != 401 {
 		t.Fatal("a stranger got in", s)
 	}
-	code := a.share.newCode()
+	code := a.share.newCode(false)
 	if s := ph.do("POST", "pair", map[string]any{"code": "AAAA-AAAA"}, nil); s != 403 {
 		t.Fatal("wrong code", s)
 	}

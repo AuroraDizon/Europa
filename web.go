@@ -42,14 +42,16 @@ type App struct {
 	pods         *Podcasts
 	radio        *Radio
 	updates      *Updates
+	far          *Far
 	quit         chan struct{}
 
 	mu      sync.Mutex
 	tickets map[string]time.Time
 	windows map[chan event]bool
-	seen    time.Time // when the last window left (or, at first, how long to wait for one)
-	busy    int       // file choosers open
-	opened  []string  // songs opened from a folder, for the next window
+	lines   map[chan event]bool // windows of other computers that are connected to this one
+	seen    time.Time           // when the last window left (or, at first, how long to wait for one)
+	busy    int                 // file choosers open
+	opened  []string            // songs opened from a folder, for the next window
 	prefs   json.RawMessage
 }
 
@@ -60,7 +62,8 @@ type event struct {
 
 func newApp(dir, profile string) *App {
 	a := &App{dir: dir, profile: profile, token: newID(24), quit: make(chan struct{}), tickets: map[string]time.Time{},
-		windows: map[chan event]bool{}, seen: time.Now().Add(time.Minute), prefs: load[json.RawMessage](dir, "settings")}
+		windows: map[chan event]bool{}, lines: map[chan event]bool{}, seen: time.Now().Add(time.Minute), prefs: load[json.RawMessage](dir, "settings")}
+	a.far = openFar(a)
 	a.lib = openLibrary(dir, a.tell)
 	a.lists = openPlaylists(dir)
 	a.share = openShare(a)
@@ -91,11 +94,27 @@ func (a *App) idle() bool {
 }
 
 func (a *App) tell(name string, data any) {
+	e := event{name, data}
+	if ownEvents[name] || a.far.now().URL == "" {
+		a.send(e)
+	}
+	if farEvents[name] {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		tellAll(a.lines, e)
+	}
+}
+
+func (a *App) send(e event) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	for c := range a.windows {
+	tellAll(a.windows, e)
+}
+
+func tellAll(all map[chan event]bool, e event) {
+	for c := range all {
 		select {
-		case c <- event{name, data}:
+		case c <- e:
 		default: // it's behind; the next one brings it up to date
 		}
 	}
@@ -159,7 +178,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		what := strings.TrimPrefix(p, "/api/")
-		if !a.windowAPI(w, r, what) && !a.commonAPI(w, r, what) {
+		if !a.far.api(w, r, what) && !a.windowAPI(w, r, what) && !a.commonAPI(w, r, what) {
 			fail(w, 404, "That isn't possible.")
 		}
 	default:
@@ -330,7 +349,7 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 	q := r.URL.Query()
 	switch r.Method + " " + what {
 	case "GET live":
-		a.live(w, r)
+		a.live(w, r, a.windows)
 	case "GET settings":
 		a.mu.Lock()
 		p := a.prefs
@@ -338,7 +357,11 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		if len(p) == 0 {
 			p = json.RawMessage("{}")
 		}
-		reply(w, 200, map[string]any{"settings": p, "version": appVersion, "windows": onWindows, "autostart": autostart(), "canAutostart": onWindows, "browsers": append([]browser{}, browsers()...)})
+		var far any
+		if c := a.far.now(); c.URL != "" {
+			far = map[string]any{"url": c.URL, "name": c.Name, "full": c.Full}
+		}
+		reply(w, 200, map[string]any{"settings": a.far.settings(p), "far": far, "version": appVersion, "windows": onWindows, "autostart": autostart(), "canAutostart": onWindows, "browsers": append([]browser{}, browsers()...)})
 	case "POST settings":
 		b, err := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 		if err != nil || !json.Valid(b) || !bytes.HasPrefix(b, []byte("{")) {
@@ -346,8 +369,9 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 			return true
 		}
 		a.mu.Lock()
-		a.prefs = b
-		err = save(a.dir, "settings", a.prefs)
+		var farErr error
+		a.prefs, farErr = a.far.split(b, a.prefs)
+		err = errors.Join(save(a.dir, "settings", a.prefs), farErr)
 		a.mu.Unlock()
 		done(w, err)
 	case "GET opened":
@@ -355,11 +379,26 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		ids := a.opened
 		a.opened = nil
 		a.mu.Unlock()
-		reply(w, 200, ids)
+		if a.far.now().URL == "" {
+			reply(w, 200, ids)
+			return true
+		}
+		own := []Track{} // the window doesn't know this computer's songs now
+		for _, id := range ids {
+			if t, ok := a.lib.get(id); ok {
+				t.ID = farOwn + t.ID
+				own = append(own, t)
+			}
+		}
+		reply(w, 200, own)
 	case "GET folders":
 		reply(w, 200, a.lib.foldersNow())
 	case "POST folders/add":
 		dir := q.Get("path")
+		if dir == "" && fromFar(r) {
+			reply(w, 200, map[string]any{"type": true})
+			return true
+		}
 		if dir == "" {
 			a.choosing(1)
 			d, err := pickFolder("Choose a folder with music", a.lib.lastFolder())
@@ -429,13 +468,17 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 	case "GET share":
 		reply(w, 200, a.share.state())
 	case "POST share":
+		if fromFar(r) && q.Get("on") != "1" {
+			fail(w, 409, "Turn sharing off in Europa on that computer. From here you'd cut yourself off.")
+			return true
+		}
 		if err := a.share.set(q.Get("on") == "1", 0); err != nil {
 			done(w, err)
 			return true
 		}
 		reply(w, 200, a.share.state())
 	case "POST share/code":
-		reply(w, 200, map[string]string{"code": a.share.newCode()})
+		reply(w, 200, map[string]string{"code": a.share.newCode(q.Get("full") == "1")})
 	case "GET share/qr":
 		a.share.picture(w, q.Get("url"))
 	case "POST share/remove":
@@ -454,19 +497,21 @@ func (a *App) choosing(n int) {
 }
 
 // live is a line to the window: it hears what changes, and we hear when it closes.
-func (a *App) live(w http.ResponseWriter, r *http.Request) {
+func (a *App) live(w http.ResponseWriter, r *http.Request, all map[chan event]bool) {
 	fl, ok := w.(http.Flusher)
 	if !ok {
 		return
 	}
 	c := make(chan event, 32)
 	a.mu.Lock()
-	a.windows[c] = true
+	all[c] = true
 	a.mu.Unlock()
 	defer func() {
 		a.mu.Lock()
-		delete(a.windows, c)
-		a.seen = time.Now()
+		delete(all, c)
+		if !fromFar(r) {
+			a.seen = time.Now()
+		}
 		a.mu.Unlock()
 	}()
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -501,6 +546,7 @@ func (a *App) live(w http.ResponseWriter, r *http.Request) {
 type asked struct {
 	Files, Music []string
 	Pair, Window bool
+	Full         bool // the code is for a computer that may also change things
 }
 type answer struct {
 	URL, Code, Error, Browser string
@@ -542,7 +588,7 @@ func (a *App) handedOver(w http.ResponseWriter, r *http.Request) {
 		if st := a.share.state(); !st.On {
 			ans.Error = "Sharing is off. Turn it on in Europa's window, under Phone."
 		} else {
-			ans.Code, ans.Places = a.share.newCode(), st.Places
+			ans.Code, ans.Places = a.share.newCode(ask.Full), st.Places
 		}
 	}
 	if len(ask.Music) > 0 {

@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -28,6 +29,7 @@ type device struct {
 	Name string    `json:"name"`
 	Key  string    `json:"key"` // its fingerprint, not the key itself
 	Seen time.Time `json:"seen"`
+	Full bool      `json:"full,omitempty"` // another computer's Europa, which may also change things
 }
 
 type place struct {
@@ -50,6 +52,7 @@ type Share struct {
 	srv     *http.Server
 	problem string
 	code    string
+	full    bool // what the code is for
 	until   time.Time
 	tries   int
 }
@@ -165,7 +168,8 @@ func places(port int) []place {
 
 const codeLetters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // without the ones that look alike
 
-func (s *Share) newCode() string {
+// newCode makes a code; a full one is for another computer's Europa, which may then also change things.
+func (s *Share) newCode(full bool) string {
 	var b strings.Builder
 	for i, c := range []byte(newID(5)) { // 8 letters of base32: a-z and 2-7
 		if i == 4 {
@@ -176,7 +180,7 @@ func (s *Share) newCode() string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.code, s.until, s.tries = b.String(), time.Now().Add(10*time.Minute), 0
+	s.code, s.until, s.tries, s.full = b.String(), time.Now().Add(10*time.Minute), 0, full
 	return s.code
 }
 
@@ -192,19 +196,33 @@ func plain(code string) string {
 	}, code)
 }
 
+// What Europa on another computer may do besides what phones can, when its code was made for that.
+var fullThings = map[string]bool{"GET live": true, "GET folders": true, "POST folders/add": true, "POST folders/remove": true, "POST playlists/import": true, "GET edit": true, "POST edit": true,
+	"GET share": true, "POST share": true, "POST share/code": true, "GET share/qr": true, "POST share/remove": true,
+	"GET lastfm": true, "POST lastfm/connect": true, "POST lastfm/finish": true, "POST lastfm/leave": true,
+	"POST friends/invite": true, "POST friends/add": true, "POST friends/remove": true, "POST friends/profile": true, "POST friends/pic": true, "POST friends/share": true, "POST friends/take": true,
+	"POST friends/say": true, "POST friends/open": true, "GET friends/audio": true, "GET friends/cover": true, "POST friends/now": true}
+
+type farKey struct{}
+
+func fromFar(r *http.Request) bool { return r.Context().Value(farKey{}) != nil }
+
 func fingerprint(key string) string { h := sha256.Sum256([]byte(key)); return hex.EncodeToString(h[:]) }
 
 // pair hands a key to whoever knows the code. After ten wrong tries the code stops working.
-func (s *Share) pair(code, name string) (string, error) {
+func (s *Share) pair(code, name string, browser bool) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.code == "" || time.Now().After(s.until) || s.tries >= 10 {
 		s.code = ""
-		return "", errors.New("Ask for a new code: in Europa on your computer, under Phone.")
+		return "", false, errors.New("Ask for a new code: in Europa on your computer, under Phone.")
 	}
 	if !same(plain(code), plain(s.code)) {
 		s.tries++
-		return "", errors.New("That code isn't right.")
+		return "", false, errors.New("That code isn't right.")
+	}
+	if s.full && browser {
+		return "", false, errors.New("That code is for Europa on another computer. For a browser, make the other kind.")
 	}
 	s.code = ""
 	if name = strings.TrimSpace(name); name == "" {
@@ -214,12 +232,12 @@ func (s *Share) pair(code, name string) (string, error) {
 		name = string(r[:60])
 	}
 	key := newID(32)
-	s.Devices = append(s.Devices, device{newID(6), name, fingerprint(key), time.Now()})
+	s.Devices = append(s.Devices, device{newID(6), name, fingerprint(key), time.Now(), s.full})
 	if err := save(s.app.dir, "sharing", s.kept); err != nil {
-		return "", errors.New("Europa couldn't save this device. " + err.Error())
+		return "", false, errors.New("Europa couldn't save this device. " + err.Error())
 	}
 	go s.app.tell("share", nil)
-	return key, nil
+	return key, s.full, nil
 }
 
 func (s *Share) remove(id string) {
@@ -229,9 +247,9 @@ func (s *Share) remove(id string) {
 	save(s.app.dir, "sharing", s.kept)
 }
 
-func (s *Share) knows(key string) bool {
+func (s *Share) knows(key string) (known, full bool) {
 	if key == "" {
-		return false
+		return
 	}
 	p := fingerprint(key)
 	s.mu.Lock()
@@ -242,10 +260,10 @@ func (s *Share) knows(key string) bool {
 				d.Seen = time.Now()
 				save(s.app.dir, "sharing", s.kept)
 			}
-			return true
+			return true, d.Full
 		}
 	}
-	return false
+	return
 }
 
 func (s *Share) serve(w http.ResponseWriter, r *http.Request) {
@@ -276,7 +294,7 @@ func (s *Share) serve(w http.ResponseWriter, r *http.Request) {
 			done(w, err)
 			return
 		}
-		key, err := s.pair(ask.Code, ask.Name)
+		key, full, err := s.pair(ask.Code, ask.Name, ask.Cookie)
 		if err != nil {
 			fail(w, 403, err.Error())
 			return
@@ -286,7 +304,8 @@ func (s *Share) serve(w http.ResponseWriter, r *http.Request) {
 			reply(w, 200, map[string]any{})
 			return
 		}
-		reply(w, 200, map[string]string{"key": key})
+		name, _ := os.Hostname()
+		reply(w, 200, map[string]any{"key": key, "full": full, "name": name})
 		return
 	}
 	if !isApp {
@@ -294,13 +313,24 @@ func (s *Share) serve(w http.ResponseWriter, r *http.Request) {
 			key = c.Value
 		}
 	}
-	if !s.knows(key) {
+	known, full := s.knows(key)
+	if !known {
 		fail(w, 401, "This device isn't connected to Europa.")
 		return
 	}
 	if r.Method+" "+what == "GET settings" { // a browser keeps its own
 		reply(w, 200, map[string]any{"remote": true, "version": appVersion})
 		return
+	}
+	if full && isApp && fullThings[r.Method+" "+what] {
+		r = r.WithContext(context.WithValue(r.Context(), farKey{}, true))
+		if what == "live" {
+			s.app.live(w, r, s.app.lines)
+			return
+		}
+		if s.app.windowAPI(w, r, what) {
+			return
+		}
 	}
 	if !s.app.commonAPI(w, r, what) {
 		fail(w, 404, "Only the computer with the music can do that.")

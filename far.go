@@ -1,0 +1,365 @@
+package main
+
+// Another Europa's music in this window: this program keeps its own window, small player, looks and updates,
+// and passes everything else on to the Europa it's connected to. That one knows this computer by a key, like
+// a phone's (share.go).
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+)
+
+type connection struct {
+	URL  string `json:"url"`
+	Key  string `json:"key"`
+	Full bool   `json:"full"` // it may also change things there
+	Name string `json:"name"`
+}
+
+type Far struct {
+	app *App
+	mu  sync.Mutex
+	connection
+	cut  context.CancelFunc // ends the line to the other Europa
+	http *http.Transport
+}
+
+func openFar(a *App) *Far {
+	return &Far{app: a, connection: load[connection](a.dir, "connection"), http: &http.Transport{
+		DialContext: (&net.Dialer{Timeout: 6 * time.Second}).DialContext, ResponseHeaderTimeout: 2 * time.Minute, IdleConnTimeout: time.Minute, MaxIdleConnsPerHost: 8}}
+}
+
+func (f *Far) now() connection { f.mu.Lock(); defer f.mu.Unlock(); return f.connection }
+
+// begin listens for what changes there.
+func (f *Far) begin() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.cut != nil {
+		f.cut()
+		f.cut = nil
+	}
+	if f.URL != "" && f.Full {
+		ctx, cut := context.WithCancel(context.Background())
+		f.cut = cut
+		go f.listen(ctx, f.connection)
+	}
+}
+
+const farOwn = "l_" // starts the names of this computer's own songs while another Europa's are shown
+
+// What stays with this program while it's connected.
+var ownThings = map[string]bool{"GET settings": true, "POST settings": true, "GET live": true, "GET opened": true, "POST popout": true, "POST autostart": true, "POST quit": true,
+	"POST videos/open": true, "POST lastfm/page": true, "GET skins": true, "GET skin": true, "POST skins/add": true, "POST skins/delete": true, "GET update": true, "POST update/look": true, "POST update/now": true}
+
+// What the window is told by this program itself; the rest is about this computer's music, which isn't shown.
+var ownEvents = map[string]bool{"update": true, "bye": true, "quit": true, "do": true, "opened": true, "far": true}
+
+// What the other Europa's window would be told, and ours too.
+var farEvents = map[string]bool{"scan": true, "playlists": true, "videos": true, "podcasts": true, "radio": true, "friends": true, "friend": true, "share": true, "lastfm": true, "played": true}
+
+// What belongs to one library, and is kept apart for each. The other settings are the same for both.
+var farSettings = []string{"queue", "base", "i", "at", "ctx", "asked"}
+
+func (f *Far) api(w http.ResponseWriter, r *http.Request, what string) bool {
+	switch r.Method + " " + what {
+	case "POST far/connect":
+		var ask struct{ URL, Code string }
+		err := read(r, &ask)
+		if err == nil && f.app.disc.working() {
+			err = errors.New("A CD is being copied or burned. Wait for it first.")
+		}
+		if err == nil {
+			err = f.connect(ask.URL, ask.Code)
+		}
+		done(w, err)
+		return true
+	case "POST far/leave":
+		f.mu.Lock()
+		f.connection = connection{}
+		f.mu.Unlock()
+		os.Remove(filepath.Join(f.app.dir, "settings-far.json"))
+		err := os.Remove(filepath.Join(f.app.dir, "connection.json"))
+		if errors.Is(err, os.ErrNotExist) {
+			err = nil
+		}
+		f.begin()
+		done(w, err)
+		return true
+	}
+	c := f.now()
+	if c.URL == "" || ownThings[r.Method+" "+what] {
+		return false
+	}
+	if q := r.URL.Query(); r.Method == "GET" && (what == "audio" || what == "cover") && strings.HasPrefix(q.Get("id"), farOwn) {
+		q.Set("id", strings.TrimPrefix(q.Get("id"), farOwn))
+		r.URL.RawQuery = q.Encode()
+		return false
+	}
+	if strings.HasPrefix(what, "disc/") || what == "show" {
+		fail(w, 409, "This works with this computer's own music. Go back to it first, in Settings.")
+		return true
+	}
+	if what == "audio" {
+		f.app.updates.used()
+	}
+	f.pass(w, r, c, what)
+	return true
+}
+
+func farAddress(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if !strings.Contains(s, "://") {
+		s = "http://" + s
+	}
+	u, err := url.Parse(s)
+	if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return "", errors.New("That address can't be used. It looks like http://192.168.1.20:47960.")
+	}
+	if u.Port() == "" && u.Scheme == "http" {
+		u.Host += ":47960"
+	}
+	return u.Scheme + "://" + u.Host, nil
+}
+
+var errFar = errors.New("The other Europa can't be reached. Is its computer on, and are both on the same network or Tailscale?")
+
+func (f *Far) ask(ctx context.Context, c connection, method, what string, body any) (*http.Response, error) {
+	b, _ := json.Marshal(body)
+	r, err := http.NewRequestWithContext(ctx, method, c.URL+"/api/"+what, bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	r.Header.Set("Authorization", "Bearer "+c.Key)
+	return f.http.RoundTrip(r)
+}
+
+func (f *Far) connect(address, code string) error {
+	at, err := farAddress(address)
+	if err != nil {
+		return err
+	}
+	name, _ := os.Hostname()
+	if name == "" {
+		name = "Another computer"
+	}
+	ctx, stop := context.WithTimeout(context.Background(), 20*time.Second)
+	defer stop()
+	res, err := f.ask(ctx, connection{URL: at}, "POST", "pair", map[string]string{"code": code, "name": name})
+	if err != nil {
+		return errFar
+	}
+	defer res.Body.Close()
+	var v struct {
+		Key, Name, Error string
+		Full             bool
+	}
+	if json.NewDecoder(io.LimitReader(res.Body, 1<<16)).Decode(&v) != nil || v.Key == "" && v.Error == "" {
+		return errors.New("There's something at that address, but it isn't Europa.")
+	}
+	if v.Key == "" {
+		return errors.New(v.Error)
+	}
+	c := connection{at, v.Key, v.Full, clip(v.Name, 60)}
+	if err := save(f.app.dir, "connection", c); err != nil {
+		return errors.New("Europa couldn't save the connection. " + err.Error())
+	}
+	os.Remove(filepath.Join(f.app.dir, "settings-far.json"))
+	f.mu.Lock()
+	f.connection = c
+	f.mu.Unlock()
+	f.begin()
+	return nil
+}
+
+// Only these come through from the other Europa; everything else in an answer is this program's own.
+var farHeaders = []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Etag", "Last-Modified", "Cache-Control", "Content-Disposition"}
+
+func (f *Far) pass(w http.ResponseWriter, r *http.Request, c connection, what string) {
+	to, err := url.Parse(c.URL)
+	if err != nil {
+		done(w, errFar)
+		return
+	}
+	bad := func(code int, msg string) {
+		w.Header().Set("Cache-Control", "no-store")
+		fail(w, code, msg)
+	}
+	p := httputil.ReverseProxy{Transport: f.http, FlushInterval: -1, Rewrite: func(p *httputil.ProxyRequest) {
+		h := http.Header{"Authorization": {"Bearer " + c.Key}}
+		for _, k := range []string{"Range", "If-Range", "If-None-Match", "If-Modified-Since", "Content-Type"} {
+			if v := p.In.Header.Get(k); v != "" {
+				h.Set(k, v)
+			}
+		}
+		p.Out.Header = h
+		p.Out.URL = &url.URL{Scheme: to.Scheme, Host: to.Host, Path: "/api/" + what, RawQuery: p.In.URL.RawQuery}
+		p.Out.Host = to.Host
+	}, ModifyResponse: func(res *http.Response) error {
+		if res.StatusCode == 401 {
+			return errUnknown
+		}
+		if res.StatusCode >= 300 && res.StatusCode < 400 && res.StatusCode != 304 {
+			return errFar
+		}
+		h := http.Header{}
+		for _, k := range farHeaders {
+			if v := res.Header.Get(k); v != "" {
+				h.Set(k, v)
+			}
+		}
+		if h.Get("Cache-Control") == "" {
+			h.Set("Cache-Control", "no-store")
+		}
+		res.Header = h
+		if what == "lastfm/connect" && res.StatusCode == 200 { // the page to say yes on opens here, not there
+			b, err := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+			res.Body.Close()
+			var v struct{ Page string }
+			if err == nil && json.Unmarshal(b, &v) == nil && strings.HasPrefix(v.Page, lastfmYes) {
+				openWeb(v.Page)
+			}
+			res.Body = io.NopCloser(bytes.NewReader(b))
+		}
+		w.Header().Del("Cache-Control")
+		return nil
+	}, ErrorHandler: func(_ http.ResponseWriter, r *http.Request, err error) {
+		if errors.Is(err, errUnknown) {
+			bad(410, "The other Europa doesn't know this computer any more. Connect again, with a new code.")
+		} else if r.Context().Err() == nil {
+			bad(503, errFar.Error())
+		}
+	}}
+	p.ServeHTTP(w, r)
+}
+
+var errUnknown = errors.New("gone")
+
+// get fetches something small, such as a cover for the small player.
+func (f *Far) get(what string) []byte {
+	ctx, stop := context.WithTimeout(context.Background(), 8*time.Second)
+	defer stop()
+	res, err := f.ask(ctx, f.now(), "GET", what, nil)
+	if err != nil {
+		return nil
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return nil
+	}
+	b, _ := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	return b
+}
+
+// listen keeps a line open to the other Europa, as long as there's a window to tell.
+func (f *Far) listen(ctx context.Context, c connection) {
+	pause, lost := time.Second, false
+	for ctx.Err() == nil {
+		if !f.app.hasWindow() {
+			select {
+			case <-ctx.Done():
+			case <-time.After(500 * time.Millisecond):
+			}
+			continue
+		}
+		one, stop := context.WithCancel(ctx)
+		res, err := f.ask(one, c, "GET", "live", nil)
+		if err == nil && res.StatusCode == 200 {
+			if lost {
+				f.app.tell("far", map[string]bool{"ok": true})
+			}
+			pause, lost = time.Second, false
+			f.hear(res.Body, stop)
+		}
+		if err == nil {
+			res.Body.Close()
+		}
+		stop()
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil && res.StatusCode == 401 {
+			f.app.tell("far", map[string]bool{"gone": true})
+			return
+		}
+		if !lost && pause > time.Second { // a short break isn't worth a word
+			lost = true
+			f.app.tell("far", map[string]bool{"ok": false})
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(pause):
+		}
+		pause = min(pause*2, 20*time.Second)
+	}
+}
+
+func (f *Far) hear(from io.Reader, stop func()) {
+	quiet := time.AfterFunc(50*time.Second, stop) // it says something every 20 seconds
+	defer quiet.Stop()
+	in := bufio.NewScanner(from)
+	in.Buffer(nil, 4<<20)
+	name := ""
+	for in.Scan() {
+		quiet.Reset(50 * time.Second)
+		if !f.app.hasWindow() {
+			return
+		}
+		if s, ok := strings.CutPrefix(in.Text(), "event: "); ok {
+			name = s
+		} else if s, ok := strings.CutPrefix(in.Text(), "data: "); ok && farEvents[name] && json.Valid([]byte(s)) {
+			f.app.send(event{name, json.RawMessage(s)})
+			name = ""
+		}
+	}
+}
+
+// settings mixes what's kept for the other library into the settings, and split takes it out again.
+func (f *Far) settings(all json.RawMessage) json.RawMessage {
+	if f.now().URL == "" {
+		return all
+	}
+	v, own := map[string]json.RawMessage{}, load[map[string]json.RawMessage](f.app.dir, "settings-far")
+	json.Unmarshal(all, &v)
+	for _, k := range farSettings {
+		delete(v, k)
+		if x, ok := own[k]; ok {
+			v[k] = x
+		}
+	}
+	b, _ := json.Marshal(v)
+	return b
+}
+
+func (f *Far) split(now, before json.RawMessage) (json.RawMessage, error) {
+	if f.now().URL == "" {
+		return now, nil
+	}
+	v, old, own := map[string]json.RawMessage{}, map[string]json.RawMessage{}, map[string]json.RawMessage{}
+	json.Unmarshal(now, &v)
+	json.Unmarshal(before, &old)
+	for _, k := range farSettings {
+		if x, ok := v[k]; ok {
+			own[k] = x
+		}
+		delete(v, k)
+		if x, ok := old[k]; ok {
+			v[k] = x
+		}
+	}
+	b, _ := json.Marshal(v)
+	return b, save(f.app.dir, "settings-far", own)
+}

@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-const appVersion = "1.0.0"
+const appVersion = "1.1.0"
 
 const firstPort = 47961 // the window's; other computers use sharePort
 
@@ -36,11 +36,13 @@ func main() {
 	noWindow := flag.Bool("no-window", false, "don't open a window; print its address (for testing)")
 	server := flag.Bool("server", false, "only share music, without a window")
 	pair := flag.Bool("pair", false, "print a code to connect a phone or another computer, then stop")
+	pairFull := flag.Bool("pair-computer", false, "print a code for Europa on another computer of yours, which may then also change things here, then stop")
 	port := flag.Int("port", 0, "port for phones and other computers (47960 unless you choose another)")
 	pretend := flag.String("pretend-cd", "", "use a folder of songs as if it were a CD drive (for testing)")
 	updated := flag.String("updated", "", "written once this version runs (used by updates)")
 	flag.Var(&music, "music", "add this music folder (can be given more than once)")
 	flag.Parse()
+	*pair = *pair || *pairFull
 	ownDir := *dir != ""
 	profile := filepath.Join(*dir, "window")
 	if !ownDir {
@@ -73,13 +75,13 @@ func main() {
 	if *updated != "" {
 		os.Remove(sesFile) // the version before this one has just stopped
 	}
-	ask := asked{Files: files, Music: music, Pair: *pair, Window: !*noWindow && !*server && !*pair}
+	ask := asked{Files: files, Music: music, Pair: *pair, Full: *pairFull, Window: !*noWindow && !*server && !*pair}
 	if ans, ok := handOver(sesFile, ask); ok {
 		if ans.Error != "" {
 			stopWith(ans.Error)
 		}
 		if ans.Code != "" {
-			printCode(ans)
+			printCode(ans, *pairFull)
 		} else if ans.Raise {
 			raiseWindow()
 		} else if ans.URL != "" {
@@ -121,6 +123,7 @@ func main() {
 	} else {
 		a.share.begin()
 	}
+	a.far.begin()
 	a.open(files)
 	go a.lib.watch()
 	go a.updates.watch()
@@ -130,7 +133,7 @@ func main() {
 		fmt.Println(a.ticket())
 	case *server:
 		st := a.share.state()
-		fmt.Printf("Europa %s is sharing music on port %d.\nTo connect a phone or another computer, run: europa --pair\n", appVersion, st.Port)
+		fmt.Printf("Europa %s is sharing music on port %d.\nTo connect a phone or a browser, run: europa --pair\nTo connect Europa on another computer, run: europa --pair-computer\n", appVersion, st.Port)
 	default:
 		if openWindow(a.ticket(), profile, a.windowBrowser()) != nil {
 			os.Remove(sesFile)
@@ -196,10 +199,13 @@ func main() {
 	a.updates.settle()
 }
 
-func printCode(ans answer) {
+func printCode(ans answer, full bool) {
 	fmt.Printf("\nCode:     %s   (works once, for ten minutes)\n", ans.Code)
 	for _, x := range ans.Places {
 		fmt.Printf("Address:  %s   (%s)\n", x.URL, x.About)
+	}
+	if full {
+		fmt.Println("\nType both into Europa on your other computer, in Settings under “Another Europa”.\nThat computer may then also add folders, edit songs and use your friends list here.")
 	}
 	fmt.Println()
 }

@@ -80,7 +80,7 @@ const videoMenu = (v, p) => [['Play', () => play(v.id, p ? p.tracks : [v.id])], 
 function choose(v) { setTimeout(() => U.menu({type: 'contextmenu', clientX: innerWidth / 2, clientY: innerHeight / 3}, [['New playlist…', () => make([v.id])], ...(lists.length ? [null] : []), ...lists.map(l => [l.name, async () => { if (l.tracks.includes(v.id)) return U.toast(`It’s already in “${l.name}”.`); await U.post('videos/list', {...l, tracks: [...l.tracks, v.id]}); await load(); paint(); U.toast(`Added to “${l.name}”.`); }])])); }
 const listMenu = l => [...(S.remote ? [] : [['Share with friends…', () => U.give('video', l)]]), ...(l.from && !U.native ? [['Look for new videos on YouTube', () => bring('?list=' + l.from)]] : []), ['Rename…', async () => { const n = await U.ask('Rename', '', {value: l.name, yes: 'Rename'}); if (n) { await U.post('videos/list', {...l, name: n}); await load(); paint(); } }], ['Delete…', async () => { if (await U.ask(`Delete “${l.name}”?`, 'The videos stay in your list.', {yes: 'Delete'})) { await U.post('videos/unlist?id=' + l.id); inside = ''; await load(); paint(); } }]];
 
-function go(id) { if (id && now?.id === id) pause(); if (U.native) location.href = id ? link(id) : 'https://www.youtube.com/'; else if (S.remote) window.open(id ? link(id) : 'https://www.youtube.com/', '_blank', 'noopener'); else U.post('videos/open?id=' + id).catch(e => U.toast(e.message)); }
+function go(id) { if (id && now?.id === id) pause(); if (U.native) location.href = id ? link(id) : 'https://www.youtube.com/'; else if (S.web) window.open(id ? link(id) : 'https://www.youtube.com/', '_blank', 'noopener'); else U.post('videos/open?id=' + id).catch(e => U.toast(e.message)); }
 
 // ---- watching
 

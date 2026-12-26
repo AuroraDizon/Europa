@@ -5,6 +5,7 @@ import (
 	"image"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -42,7 +43,13 @@ func (a *App) hasWindow() bool { a.mu.Lock(); defer a.mu.Unlock(); return len(a.
 // popPicture is the cover, or Europa when there's none.
 func (a *App) popPicture(s popState) image.Image {
 	var b []byte
-	if s.Video != "" {
+	if own := strings.TrimPrefix(s.Song, farOwn); own != s.Song {
+		b, _ = a.lib.cover(own, true)
+	} else if a.far.now().URL != "" && s.Video != "" {
+		b = a.far.get("thumb?id=" + url.QueryEscape(s.Video))
+	} else if a.far.now().URL != "" && s.Song != "" {
+		b = a.far.get("cover?s=small&id=" + url.QueryEscape(s.Song))
+	} else if s.Video != "" {
 		b = a.videos.picture(s.Video)
 	} else if s.Song != "" {
 		if b, _ = a.lib.cover(s.Song, true); strings.HasPrefix(s.Song, "p_") {
