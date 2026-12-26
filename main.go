@@ -1,0 +1,160 @@
+// Europa: a music player and music server. It plays the music on this computer in a window of its own,
+// copies and burns CDs, and can share the music with your phone and your other computers.
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+)
+
+const appVersion = "0.3.0"
+
+const firstPort = 47961 // the window's; other computers use sharePort
+
+type session struct {
+	Port  int    `json:"port"`
+	Token string `json:"token"`
+}
+
+type list []string
+
+func (l *list) String() string     { return fmt.Sprint(*l) }
+func (l *list) Set(s string) error { *l = append(*l, s); return nil }
+
+func main() {
+	var music list
+	dir := flag.String("data", "", "folder to keep settings in")
+	noWindow := flag.Bool("no-window", false, "don't open a window; print its address (for testing)")
+	server := flag.Bool("server", false, "only share music, without a window")
+	pair := flag.Bool("pair", false, "print a code to connect a phone or another computer, then stop")
+	port := flag.Int("port", 0, "port for phones and other computers (47960 unless you choose another)")
+	pretend := flag.String("pretend-cd", "", "use a folder of songs as if it were a CD drive (for testing)")
+	flag.Var(&music, "music", "add this music folder (can be given more than once)")
+	flag.Parse()
+	ownDir := *dir != ""
+	profile := filepath.Join(*dir, "window")
+	if !ownDir {
+		c, err := os.UserConfigDir()
+		if err != nil {
+			stopWith("Europa couldn't find where to keep its settings. " + err.Error())
+		}
+		*dir = filepath.Join(c, "Europa")
+		profile = filepath.Join(*dir, "window")
+		if c, err := os.UserCacheDir(); err == nil {
+			profile = filepath.Join(c, "Europa", "window")
+		}
+	}
+	if err := os.MkdirAll(*dir, 0o700); err != nil {
+		stopWith("Europa couldn't make its settings folder. " + err.Error())
+	}
+	var files []string
+	for _, f := range flag.Args() {
+		if p, err := filepath.Abs(f); err == nil {
+			files = append(files, p)
+		}
+	}
+	for i, f := range music {
+		if p, err := filepath.Abs(f); err == nil {
+			music[i] = p
+		}
+	}
+
+	sesFile := filepath.Join(*dir, "session.json")
+	ask := asked{Files: files, Music: music, Pair: *pair, Window: !*noWindow && !*server && !*pair}
+	if ans, ok := handOver(sesFile, ask); ok {
+		if ans.Error != "" {
+			stopWith(ans.Error)
+		}
+		if ans.Code != "" {
+			printCode(ans)
+		} else if ans.Raise {
+			raiseWindow()
+		} else if ans.URL != "" {
+			openWindow(ans.URL, profile, ans.Browser)
+		} else if *server {
+			fmt.Println("Europa is already running.")
+		}
+		return
+	}
+	if *pair {
+		stopWith("Europa isn't running yet. Start it first (europa --server), then run europa --pair again.")
+	}
+
+	prepare()
+	a := newApp(*dir, profile)
+	a.pretend = *pretend
+	a.alwaysOn = *server || *noWindow
+	a.lib.addFolders(music)
+	var ln net.Listener
+	var err error
+	for p := firstPort; p < firstPort+20; p++ {
+		if ln, err = net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p)); err == nil {
+			a.port = p
+			break
+		}
+	}
+	if ln == nil {
+		stopWith("Europa couldn't start. " + err.Error())
+	}
+	b, _ := json.Marshal(session{a.port, a.token})
+	os.WriteFile(sesFile, b, 0o600)
+	defer os.Remove(sesFile)
+	go (&http.Server{Handler: a, ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
+	if *port != 0 || *server {
+		if err := a.share.set(true, *port); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+	} else {
+		a.share.begin()
+	}
+	a.open(files)
+	go a.lib.watch()
+
+	switch {
+	case *noWindow:
+		fmt.Println(a.ticket())
+	case *server:
+		st := a.share.state()
+		fmt.Printf("Europa %s is sharing music on port %d.\nTo connect a phone or another computer, run: europa --pair\n", appVersion, st.Port)
+	default:
+		if openWindow(a.ticket(), profile, a.windowBrowser()) != nil {
+			os.Remove(sesFile)
+			stopWith("Europa couldn't open its window. It needs Brave, Microsoft Edge, Google Chrome or Chromium.")
+		}
+	}
+	watchWindow(a)
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+	for !a.idle() {
+		select {
+		case <-stop:
+			a.disc.cancel()
+			return
+		case <-a.quit:
+			time.Sleep(300 * time.Millisecond) // the window gets its answer
+			return
+		case <-time.After(time.Second):
+		}
+	}
+}
+
+func printCode(ans answer) {
+	fmt.Printf("\nCode:     %s   (works once, for ten minutes)\n", ans.Code)
+	for _, x := range ans.Places {
+		fmt.Printf("Address:  %s   (%s)\n", x.URL, x.About)
+	}
+	fmt.Println()
+}
+
+func stopWith(msg string) {
+	showError(msg)
+	os.Exit(1)
+}

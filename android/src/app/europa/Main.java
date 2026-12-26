@@ -1,0 +1,102 @@
+package app.europa;
+
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.*;
+import android.view.*;
+import android.webkit.*;
+import android.widget.FrameLayout;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+/** The screen: the same pages as on the computer, kept in the app. They ask for everything through Bridge. */
+public final class Main extends Activity {
+    private static final String HOME = "https://europa.invalid/"; // a name that can't exist: every request is answered here
+    private WebView web; private volatile int depth; private final ExecutorService net = Executors.newFixedThreadPool(4); private Player player;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override protected void onCreate(Bundle b) {
+        super.onCreate(b); player = Player.get(this);
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true); // only in test builds: TEST=1 bash android/build.sh
+        FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0xFF04050C); web = new WebView(this); web.setBackgroundColor(0xFF04050C); root.addView(web); setContentView(root);
+        if (Build.VERSION.SDK_INT >= 30) { getWindow().setDecorFitsSystemWindows(false); root.setOnApplyWindowInsetsListener((v, w) -> { Insets i = w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()); v.setPadding(i.left, i.top, i.right, i.bottom); return WindowInsets.CONSUMED; }); }
+        WebSettings s = web.getSettings(); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100); web.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        web.addJavascriptInterface(new Bridge(), "EuropaAndroid");
+        web.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) { return answer(r.getUrl()); }
+            @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { if (r.getUrl().toString().startsWith(HOME)) return false; try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (RuntimeException ignored) { } return true; }
+            @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { recreate(); return true; }
+        });
+        web.setWebChromeClient(new WebChromeClient());
+        player.watcher = this::event; web.loadUrl(HOME + "index.html"); Kept.resume(getApplicationContext(), this::event);
+    }
+
+    private static WebResourceResponse none() { return new WebResourceResponse("text/plain", "utf-8", 404, "Not found", Collections.emptyMap(), new ByteArrayInputStream(new byte[0])); }
+    private WebResourceResponse answer(Uri u) {
+        String p = u.getPath() == null ? "" : u.getPath().substring(Math.min(1, u.getPath().length()));
+        if (!u.toString().startsWith(HOME)) return none();
+        if (p.equals("api/cover") || p.equals("api/thumb") || p.equals("api/friends/pic")) {
+            String id = u.getQueryParameter("id"); if (id == null) return none(); File f = Kept.cover(this, id);
+            Map<String, String> h = Collections.singletonMap("Cache-Control", "max-age=86400");
+            try { if (f.isFile()) return new WebResourceResponse("image/jpeg", null, 200, "OK", h, new FileInputStream(f)); } catch (IOException ignored) { }
+            Net.Reply r = Net.api(this, "GET", p + "?" + u.getEncodedQuery(), ""); return r.status == 200 ? new WebResourceResponse("image/jpeg", null, 200, "OK", h, new ByteArrayInputStream(r.body)) : none();
+        }
+        if (p.contains("..") || p.startsWith("api/")) return none();
+        String e = p.substring(p.lastIndexOf('.') + 1), t = e.equals("js") ? "text/javascript" : e.equals("css") ? "text/css" : e.equals("html") ? "text/html" : e.equals("webp") ? "image/webp" : e.equals("png") ? "image/png" : e.equals("woff2") ? "font/woff2" : "text/plain";
+        try { return new WebResourceResponse(t, "utf-8", 200, "OK", Collections.emptyMap(), getAssets().open("web/" + p)); } catch (IOException x) { return none(); }
+    }
+
+    void event(JSONObject o) { run("window.europaEvent&&europaEvent(" + safe(o.toString()) + ")"); }
+    private void run(String js) { runOnUiThread(() -> { if (!isDestroyed()) web.evaluateJavascript(js, null); }); }
+    private static String safe(String json) { return json.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"); }
+
+    private final class Bridge {
+        private void ui(Runnable r) { runOnUiThread(r); }
+        private void answer(int id, Net.Reply r) { run("europaReply(" + id + "," + r.status + "," + safe(JSONObject.quote(r.text())) + ")"); }
+        @JavascriptInterface public void call(int id, String method, String path, String body) { net.execute(() -> answer(id, Net.api(Main.this, method, path, body))); }
+        @JavascriptInterface public void pair(int id, String url, String code) {
+            net.execute(() -> {
+                Net.Reply r = new Net.Reply();
+                try {
+                    String name = Build.MODEL.toLowerCase(Locale.ROOT).startsWith(Build.MANUFACTURER.toLowerCase(Locale.ROOT)) ? Build.MODEL : Build.MANUFACTURER + " " + Build.MODEL;
+                    r = Net.ask(url + "/api/pair", "", "POST", new JSONObject().put("code", code).put("name", name).toString());
+                    if (r.status == 200) Net.prefs(Main.this).edit().putString("url", url).putString("key", new JSONObject(r.text()).getString("key")).commit();
+                } catch (JSONException e) { r.status = 500; }
+                r.body = r.status == 200 ? "{}".getBytes(StandardCharsets.UTF_8) : r.body; answer(id, r);
+            });
+        }
+        @JavascriptInterface public String connection() { try { return new JSONObject().put("url", Net.url(Main.this)).toString(); } catch (JSONException e) { return "{}"; } }
+        @JavascriptInterface public void forget() { Net.prefs(Main.this).edit().remove("url").remove("key").commit(); }
+        @JavascriptInterface public void leave() { forget(); ui(() -> { player.forget(); Kept.clear(Main.this); web.reload(); }); }
+        @JavascriptInterface public String version() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; } }
+        @JavascriptInterface public void depth(int n) { depth = n; }
+
+        @JavascriptInterface public void setQueue(String q, int i, boolean play, int pos) { ui(() -> { try { player.set(new JSONArray(q), i, play, pos); } catch (JSONException ignored) { } }); }
+        @JavascriptInterface public void changeQueue(String q, int i) { ui(() -> { try { player.change(new JSONArray(q), i); } catch (JSONException ignored) { } }); }
+        @JavascriptInterface public void play() { ui(player::play); }
+        @JavascriptInterface public void pause() { ui(player::pause); }
+        @JavascriptInterface public void go(int i) { ui(() -> player.go(i)); }
+        @JavascriptInterface public void seek(int ms) { ui(() -> player.seek(ms)); }
+        @JavascriptInterface public void speed(float v) { ui(() -> player.speed(v)); }
+        @JavascriptInterface public void repeat(String m) { ui(() -> player.repeat(m)); }
+        @JavascriptInterface public void eq(boolean on, String g) { ui(() -> { try { player.eq(on, new JSONArray(g)); } catch (JSONException ignored) { } }); }
+        @JavascriptInterface public String state() throws Exception { FutureTask<String> f = new FutureTask<>(() -> player.state(true).toString()); ui(f); return f.get(); }
+
+        @JavascriptInterface public String kept() { return Kept.list(Main.this).toString(); }
+        @JavascriptInterface public void keep(String songs) { try { JSONArray a = new JSONArray(songs); List<String> l = new ArrayList<>(); for (int i = 0; i < a.length(); i++) l.add(a.getJSONObject(i).getString("id")); Kept.keep(getApplicationContext(), l, Main.this::event); } catch (JSONException ignored) { } }
+        @JavascriptInterface public void unkeep(String ids) { try { JSONArray a = new JSONArray(ids); List<String> l = new ArrayList<>(); for (int i = 0; i < a.length(); i++) l.add(a.getString(i)); Kept.remove(Main.this, l); } catch (JSONException ignored) { } }
+        @JavascriptInterface public void store(String name, String text) { net.execute(() -> Kept.store(Main.this, name, text)); }
+        @JavascriptInterface public String stored(String name) { return Kept.stored(Main.this, name); }
+    }
+
+    @Override protected void onStart() { super.onStart(); player.watcher = this::event; web.onResume(); event(player.state(false)); player.send(); try { event(new JSONObject().put("kind", "shown")); } catch (JSONException ignored) { } }
+    @Override protected void onStop() { super.onStop(); web.onPause(); } // the moon rests; the music doesn't
+    @Override protected void onDestroy() { if (isFinishing()) player.watcher = null; net.shutdown(); web.destroy(); super.onDestroy(); }
+    @SuppressWarnings("deprecation") @Override public void onBackPressed() { if (depth > 0) try { event(new JSONObject().put("kind", "back")); } catch (JSONException ignored) { } else moveTaskToBack(true); }
+}

@@ -1,0 +1,482 @@
+import {native, WebEngine, AppEngine, BANDS} from './player.js';
+import {dial, bars, icon, clock} from './dial.js';
+import {europa} from './moon.js';
+import {sky, SKIES} from './sky.js';
+
+export const $ = (q, e = document) => e.querySelector(q);
+const $$ = (q, e = document) => [...e.querySelectorAll(q)];
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => '&#' + c.charCodeAt() + ';');
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const many = (n, w) => `${n.toLocaleString()} ${w}${n === 1 ? '' : 's'}`;
+const long = s => { const m = Math.round(s / 60); return m < 60 ? m + ' min' : `${m / 60 | 0} h ${m % 60} min`; };
+
+// ---- talking to Europa itself
+
+const replies = new Map(); let calls = 0;
+if (native) { window.europaReply = (id, status, text) => { replies.get(id)?.({status, text}); replies.delete(id); }; window.europaEvent = d => dispatchEvent(new CustomEvent('europa', {detail: d})); }
+export class Trouble extends Error { constructor(m, s) { super(m); this.status = s; } }
+export async function api(what, body, method = body === undefined ? 'GET' : 'POST') {
+  let status, text; const raw = body instanceof Blob || body instanceof ArrayBuffer, send = body === undefined || raw ? body : JSON.stringify(body);
+  if (native) ({status, text} = await new Promise(r => { replies.set(++calls, r); native.call(calls, method, 'api/' + what, send ?? ''); }));
+  else try { const r = await fetch('api/' + what, {method, body: send}); status = r.status; text = await r.text(); } catch { status = 0; }
+  if (!status) throw new Trouble(native ? 'Your music’s computer can’t be reached.' : 'Europa isn’t answering. Was it closed?', 0);
+  let v = text; try { v = JSON.parse(text); } catch { }
+  if (status >= 400) throw new Trouble(v?.error || 'That didn’t work.', status);
+  return v;
+}
+const post = (what, body = {}) => api(what, body);
+
+// ---- what's known
+
+export const THEMES = {
+  europa: ['Europa', '#a6dcff', '#3d2280'], amethyst: ['Amethyst', '#d9c2ff', '#4a1583'], aurora: ['Aurora', '#a5f5df', '#14406b'], ember: ['Io', '#ffd9a0', '#7a1f3a'], rose: ['Rose ice', '#ffd0e4', '#5a1d6e'], silver: ['Silver', '#eaf0fa', '#2b3350'],
+};
+const LOOK = {theme: 'europa', ice: '#a6dcff', deep: '#3d2280', sky: 'stars', many: 1, twinkle: true, spin: 1, bars: true, art: false, glass: .62, skin: '', zoom: 2, playlist: true, equalizer: false};
+export const S = {tracks: [], by: new Map(), lists: [], queue: [], base: [], i: -1, shuffle: false, repeat: 'off', volume: .8, muted: false, balance: 0, eqOn: false, eq: Array(10).fill(0), pre: 0, look: {...LOOK}, tab: '', browser: '', popout: true, speed: 1, progress: {}, view: 'songs', sort: 'title', remote: false, windows: false, version: '', scanning: false, kept: new Set()};
+window.S = S;
+const REMEMBER = ['queue', 'base', 'i', 'shuffle', 'repeat', 'volume', 'muted', 'balance', 'eqOn', 'eq', 'pre', 'look', 'view', 'sort', 'browser', 'popout', 'speed'];
+let saver;
+export function remember() { clearTimeout(saver); saver = setTimeout(keep, 700); }
+function keep() { const own = friendPart?.own(), v = Object.fromEntries(REMEMBER.map(k => [k, S[k]])); v.at = engine?.time || 0; if (own) Object.assign(v, own); if (S.remote) localStorage.setItem('europa.v1', JSON.stringify(v)); else post('settings', v).catch(() => { }); }
+function recall(v) {
+  for (const k of REMEMBER) if (v?.[k] !== undefined && v[k] !== null && typeof v[k] === typeof S[k]) S[k] = v[k];
+  S.look = {...LOOK, ...v?.look}; if (S.eq.length !== 10) S.eq = Array(10).fill(0);
+}
+
+export const song = id => S.by.get(id);
+export const now = () => song(S.queue[S.i]);
+export const who = t => t?.a || t?.aa || t?.al || 'Unknown artist';
+const cover = (t, small = true) => t.far ? `api/friends/cover?f=${t.id.split('_')[1]}&id=${t.id.split('_')[2]}` : `api/cover?id=${t.id}${small ? '&s=small' : ''}`;
+export const isTalk = t => !!(t?.b || t?.r), resumeAt = id => { const p = S.progress[id]; return p && !p.done && p.pos > 15 && isTalk(song(id)) ? Math.max(0, p.pos - 3) : 0; };
+const pic = (t, size = 26) => `<span class="cover">${t?.c ? `<img src="${cover(t)}" loading="lazy" alt="">` : icon('library', size)}</span>`;
+
+// ---- small things on the screen
+
+let toastTimer;
+export function toast(s) { const t = $('#toast'); t.textContent = s; t.classList.add('on'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), 4200); }
+const oops = e => toast(e.message || 'That didn’t work.');
+const guard = fn => async (...a) => { try { return await fn(...a); } catch (e) { oops(e); } };
+
+function menu(e, items) {
+  const m = $('#menu'), last = document.activeElement; m.innerHTML = items.map((x, i) => x ? `<button role="menuitem" data-i="${i}">${esc(x[0])}</button>` : '<hr>').join(''); m.hidden = false;
+  const b = e.currentTarget?.getBoundingClientRect?.() || {left: e.clientX, bottom: e.clientY, top: e.clientY, right: e.clientX}, x = e.type === 'contextmenu' ? e.clientX : b.right - m.offsetWidth, y = e.type === 'contextmenu' ? e.clientY : b.bottom + 4;
+  m.style.left = Math.max(8, Math.min(x, innerWidth - m.offsetWidth - 8)) + 'px'; m.style.top = Math.max(8, y + m.offsetHeight > innerHeight - 8 ? (e.type === 'contextmenu' ? y : b.top) - m.offsetHeight - 4 : y) + 'px';
+  const close = () => { m.hidden = true; removeEventListener('pointerdown', out, true); removeEventListener('keydown', key, true); last?.focus?.({preventScroll: true}); };
+  const out = e => { if (!m.contains(e.target)) close(); }, key = e => { const all = $$('button', m), i = all.indexOf(document.activeElement); if (e.key === 'Escape') close(); else if (e.key === 'ArrowDown') all[(i + 1) % all.length].focus(); else if (e.key === 'ArrowUp') all[(i + all.length - 1) % all.length].focus(); else return; e.preventDefault(); e.stopPropagation(); };
+  m.onclick = ev => { const i = ev.target.dataset.i; if (i !== undefined) { close(); guard(items[i][1])(); } }; setTimeout(() => addEventListener('pointerdown', out, true)); addEventListener('keydown', key, true); $('button', m).focus({preventScroll: true});
+}
+function ask(title, text, {value, yes = 'OK', plain, long} = {}) {
+  const d = $('#ask'), f = $('form', d); f.innerHTML = `<h2>${esc(title)}</h2>${text ? `<p>${esc(text)}</p>` : ''}${long ? `<textarea name="v" rows="5" spellcheck="false" aria-label="${esc(title)}">${esc(value)}</textarea>` : value !== undefined ? `<input type="text" name="v" aria-label="${esc(title)}" value="${esc(value)}" maxlength="400" style="margin-top:12px">` : ''}<div class="row">${plain ? '' : '<button class="btn" value="no" type="button">Cancel</button>'}<button class="btn main" value="yes">${esc(yes)}</button></div>`;
+  $('[value=no]', f)?.addEventListener('click', () => d.close('no')); d.returnValue = 'no'; d.showModal(); if (value !== undefined) $('[name=v]', f).select();
+  return new Promise(r => d.addEventListener('close', () => r(d.returnValue === 'yes' ? value !== undefined ? $('[name=v]', f).value.trim() || null : true : null), {once: true}));
+}
+function pick(accept, multiple) { const f = $('#file'); f.accept = accept; f.multiple = !!multiple; f.value = ''; return new Promise(r => { f.onchange = () => r([...f.files]); f.click(); }); }
+
+// ---- playing
+
+export let engine; let ring, winamp = null, heard = null, holdTimer;
+const about = id => { const t = song(id); return {id, t: t?.t || '', a: who(t), al: t?.al || '', c: !!t?.c, len: Math.round((t?.len || 0) * 1000), f: t?.f || '', r: isTalk(t), at: Math.round(resumeAt(id) * 1000)}; };
+
+export function play(ids, i = 0, from = 0) {
+  if (!ids.length) return; if (friendPart?.guest()) { leaveRoom(); toast('You left the room to play your own music.'); } S.base = [...ids]; S.queue = [...ids];
+  if (S.shuffle) { const first = ids[i]; S.queue.splice(i, 1); mix(S.queue); S.queue.unshift(first); i = 0; }
+  S.i = i; engine.set(S.queue, i, true, from); remember(); refresh('queue');
+}
+const mix = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [a[i], a[j]] = [a[j], a[i]]; } return a; };
+function shuffle() {
+  S.shuffle = !S.shuffle; const id = S.queue[S.i];
+  if (S.shuffle) { const rest = S.queue.filter((_, k) => k !== S.i); if (id) S.queue = [id, ...mix(rest)]; S.i = id ? 0 : -1; }
+  else { const have = [...S.queue], order = S.base.filter(x => { const k = have.indexOf(x); if (k < 0) return false; have.splice(k, 1); return true; }); S.queue = [...order, ...have]; S.i = S.queue.indexOf(id); }
+  engine.relist(S.queue, S.i); buttons(); remember(); refresh('queue');
+}
+export function setQueue(q, i) { if (friendPart?.guest()) return toast('Leave the room first. The host chooses what plays.'); S.queue = q; S.i = i; engine.relist(q, i); remember(); refresh('queue'); }
+function add(ids, next) {
+  if (!S.queue.length) { play(ids); return; }
+  const q = [...S.queue]; q.splice(next ? S.i + 1 : q.length, 0, ...ids); S.base.push(...ids); setQueue(q, S.i); toast(`${ids.length === 1 ? '“' + song(ids[0]).t + '”' : many(ids.length, 'song')} ${next ? 'will play next' : 'added to the queue'}.`);
+}
+export function act(what, v) {
+  if (isTalk(now()) && !friendPart?.guest()) { if (what === 'shuffle') return act('skip', -15); if (what === 'repeat') return act('skip', 30); }
+  if (friendPart?.guest()) { const w = {skip: 'seek', stop: 'pause', play: engine.playing ? 'pause' : 'play'}[what] || what; if (['play', 'pause', 'next', 'prev', 'seek'].includes(w)) { friendPart.steer(w, what === 'skip' ? Math.max(0, engine.time + v) : v || 0); return; } if (w === 'shuffle' || w === 'repeat') return toast('The host decides that.'); }
+  if (what === 'play') { if (S.i < 0) { const ids = shown().length ? shown() : songs('title').map(t => t.id); if (ids.length) play(ids); else open('library'); } else engine.playing ? engine.pause() : engine.play(); }
+  else if (what === 'pause') engine.pause(); else if (what === 'stop') engine.stop();
+  else if (what === 'next') { if (S.i + 1 < S.queue.length) engine.go(S.i + 1); else if (S.queue.length && S.repeat !== 'off') engine.go(0); else engine.stop(); }
+  else if (what === 'prev') { if (engine.time > 4 || S.i <= 0 && S.repeat !== 'all') engine.seek(0); else if (S.queue.length) engine.go(S.i > 0 ? S.i - 1 : S.queue.length - 1); }
+  else if (what === 'seek') engine.seek(v); else if (what === 'skip') engine.seek(Math.max(0, Math.min(length() - .5, engine.time + v)));
+  else if (what === 'shuffle') { shuffle(); toast(S.shuffle ? 'Shuffle is on.' : 'Shuffle is off.'); }
+  else if (what === 'repeat') { S.repeat = {off: 'all', all: 'one', one: 'off'}[S.repeat]; engine.repeat(S.repeat); toast({off: 'Repeat is off.', all: 'Repeating all songs.', one: 'Repeating this song.'}[S.repeat]); }
+  else if (what === 'volume') { S.volume = v; S.muted = false; engine.volume(v); } else if (what === 'mute') { S.muted = !S.muted; engine.volume(S.muted ? 0 : S.volume); }
+  else if (what === 'balance') { S.balance = Math.abs(v) < .08 ? 0 : v; engine.balance(S.balance); }
+  buttons(); remember();
+}
+export const length = () => engine.length || now()?.len || 0;
+function equalize() { engine.eq(S.eqOn, S.eq, S.pre); remember(); winamp?.draw(); }
+
+function buttons() {
+  const p = engine.playing; ring.face('play', p ? 'pause' : 'play', p ? 'Pause' : 'Play'); const k = isTalk(now()); ring.face('shuffle', k ? 'back15' : 'shuffle', k ? 'Back 15 seconds' : 'Shuffle', !k && S.shuffle);
+  k ? ring.face('repeat', 'skip30', 'Forward 30 seconds', false) : ring.face('repeat', S.repeat === 'one' ? 'one' : 'repeat', 'Repeat: ' + {off: 'off', all: 'all songs', one: 'this song'}[S.repeat], S.repeat !== 'off'); ring.volume(S.volume, S.muted); $('#mini .go') && ($('#mini .go').innerHTML = icon(p ? 'pause' : 'play', 22)); winamp?.draw();
+}
+// the small player on top of other windows (Windows only): Europa is told what's on, and draws it itself
+let popped = '', popTimer;
+function popout() { if (S.remote || !S.windows) return; clearTimeout(popTimer); popTimer = setTimeout(() => {
+  const v = videoPart?.showing(), t = now(), s = v && (v.playing || !engine.playing) ? {...v, song: ''} : t ? {title: t.t, who: who(t), song: t.c && !t.far ? t.id : '', video: '', playing: engine.playing, pos: engine.time, len: length()} : {title: ''}, x = {on: S.popout, ice: S.look.ice, deep: S.look.deep, ...s}, k = JSON.stringify({...x, pos: Math.round(x.pos - (x.playing ? performance.now() / 1000 : 0))});
+  if (k !== popped) { popped = k; post('popout', x).catch(() => { popped = ''; }); } }, 60); }
+function popped_(what) { const v = videoPart?.showing(); if (friendPart?.guest()) return v && what === 'play' ? friendPart.steer(v.playing ? 'pause' : 'play', 0, v.pos) : act(what); if (v && (v.playing || !engine.playing)) videoPart.act(what); else act(what); }
+function tell(what, x) {
+  noted();
+  if (what === 'song') { toldAt = Date.now(); const back = S.i; S.i = engine.i; heard = {id: S.queue[S.i], at: Date.now() / 1000 | 0, sum: 0, last: null, told: false, sent: false}; if (back !== S.i) remember(); songChanged(); }
+  else if (what === 'waiting') { engine.waited = true; const t = now(); if (t) ring.song(t.t, 'Connecting…'); }
+  else if (what === 'broken') { const t = song(x); toast(`“${t?.t || 'This song'}” can’t be played.`); if (!native) fetch(engine.url(x), {headers: {Range: 'bytes=0-0'}}).then(async r => { if (r.status >= 400) toast((await r.json()).error); }).catch(() => { }); }
+  else { if (what === 'state') { buttons(); if (engine.playing) videoPart?.pause(); } progress(); listen(); }
+  if (what === 'end') { const t = now(); if (isTalk(t) && !native) { const l = length() || t.len || 1; S.progress[t.id] = {pos: l, len: l, done: true}; post('progress', {id: t.id, pos: l, len: l}).catch(() => { }); } buttons(); heard = {id: S.queue[S.i], at: Date.now() / 1000 | 0, sum: 0, last: null, sent: false}; }
+}
+// Counts what's really been listened to. The Android app does this itself, since it plays on without the page.
+let toldAt = 0; function mark_() { const t = now(); if (native || !isTalk(t) || t.far || !engine.time) return; toldAt = Date.now(); const p = {pos: engine.time, len: length()}; S.progress[t.id] = {...p, done: p.len > 0 && p.pos > p.len - Math.max(20, p.len * .015)}; post('progress', {id: t.id, ...p}).catch(() => { }); }
+function listen() {
+  if (engine.playing ? Date.now() - toldAt > 12000 : toldAt && Date.now() - toldAt > 900) { mark_(); if (!engine.playing) toldAt = 0; }
+  if (native || !heard || isTalk(now())) return; const t = engine.time;
+  if (!engine.playing) { heard.last = null; return; }
+  if (!heard.told) { heard.told = true; heard.at = Date.now() / 1000 | 0; report({id: heard.id, now: true}); }
+  if (heard.last !== null && t > heard.last && t - heard.last < 3) heard.sum += t - heard.last; heard.last = t;
+  if (!heard.sent && heard.sum >= Math.min(240, (length() || 1e9) / 2)) { heard.sent = true; report({id: heard.id, at: heard.at}); }
+  if (heard.sent && t < 1 && heard.sum > 2) heard = {id: heard.id, at: Date.now() / 1000 | 0, sum: 0, last: t, told: false, sent: false}; // the same song once more
+}
+async function report(x) {
+  let q = []; try { q = JSON.parse(localStorage.getItem('europa.heard') || '[]'); } catch { }
+  if (!x.now) { q.push(x); localStorage.setItem('europa.heard', JSON.stringify(q.slice(-500))); }
+  try { await post('heard', x.now ? [x] : q); if (!x.now) { const left = JSON.parse(localStorage.getItem('europa.heard') || '[]').filter(y => !q.some(z => z.id === y.id && z.at === y.at)); localStorage.setItem('europa.heard', JSON.stringify(left)); } } catch { }
+}
+function songChanged() {
+  const t = now(); engine.rate(isTalk(t) ? S.speed : 1); engine.repeat(isTalk(t) || t?.far ? 'off' : S.repeat); buttons(); ring.song(t ? t.t : 'Europa', t ? who(t) + (t.al && t.al !== who(t) ? ' · ' + t.al : '') : 'Choose something to play');
+  const a = $('#art'); a.classList.toggle('has', !!t?.c); $('.name').classList.toggle('over', !!t?.c); if (t?.c && S.look.art) a.style.backgroundImage = `url("${cover(t, false)}")`;
+  const m = $('#mini'); m.hidden = !t; if (t) { m.innerHTML = `${pic(t, 20)}<button class="txt" style="text-align:left"><b>${esc(t.t)}</b><small>${esc(who(t))}</small></button><button class="icon go" aria-label="Play or pause">${icon(engine.playing ? 'pause' : 'play', 22)}</button><button class="icon nx" aria-label="Next song">${icon('next')}</button>`; $('.go', m).onclick = () => act('play'); $('.nx', m).onclick = () => act('next'); $('.txt', m).onclick = () => open(''); }
+  if (t?.far) $('.name').classList.toggle('over', false);
+  if (!native && 'mediaSession' in navigator) navigator.mediaSession.metadata = t ? new MediaMetadata({title: t.t, artist: who(t), album: t.al || '', artwork: t.c ? [{src: new URL(cover(t), location.href).href, sizes: '256x256', type: 'image/jpeg'}] : []}) : null;
+  $$('.song-row').forEach(mark); $$('.ep').forEach(r => r.classList.toggle('on', r.dataset.id === S.queue[S.i])); progress(); winamp?.song();
+}
+const mark = r => { const on = r.dataset.q !== undefined ? +r.dataset.q === S.i : r.dataset.id === S.queue[S.i]; r.classList.toggle('on', on); if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current'); };
+function progress() { ring.time(engine.time, length()); winamp?.time(); }
+
+// ---- the panel
+
+const TABS = () => [['library', 'Library', 'library'], ['lists', 'Playlists', 'lists'], ['queue', 'Queue', 'queue'], ['videos', 'Videos', 'video'], ['podcasts', 'Podcasts', 'cast'], ['friends', 'Friends', 'friends'], ...(S.remote ? [] : [['disc', 'CD', 'disc'], ['phone', 'Phone', 'phone']]), ...(native ? [] : [['eq', 'Sound', 'eq']]), ['look', native ? 'More' : 'Settings', 'look']];
+function tabs() { $('#tabs').innerHTML = TABS().map(([k, n, i]) => `<button data-tab="${k}" class="${S.tab === k ? 'on' : ''}" aria-pressed="${S.tab === k}">${icon(i, 24)}<span>${n}</span></button>`).join(''); }
+export function open(tab, arg) {
+  S.tab = tab; S.arg = arg; document.body.classList.toggle('open', !!tab); $('#panel').hidden = !tab; tabs(); draw();
+  if (native) native.depth(tab ? arg ? 2 : 1 : 0);
+}
+function draw() {
+  if (!S.tab) return; clearInterval(draw.timer); const b = $('#body'); b.innerHTML = ''; b.onscroll = null; b.scrollTop = 0; shownIDs = [];
+  $('#title').textContent = {library: 'Library', lists: 'Playlists', queue: 'Queue', videos: 'Videos', friends: 'Friends', podcasts: 'Podcasts', disc: 'CDs', phone: 'Phone & sharing', eq: 'Sound', look: native ? 'More' : 'Settings'}[S.tab];
+  ({library: drawLibrary, lists: drawLists, queue: drawQueue, videos: () => drawVideos(b), friends: () => drawFriends(b), podcasts: () => drawPodcasts(b), disc: () => drawDisc(b), phone: drawPhone, eq: drawSound, look: drawLook})[S.tab](b);
+}
+const refresh = (...t) => { if (t.includes(S.tab)) { const y = $('#body').scrollTop; draw(); $('#body').scrollTop = y; } if (t.includes('queue')) winamp?.list(); };
+let shownIDs = []; const shown = () => shownIDs;
+
+const text = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'}), bare = s => String(s || '').replace(/^(the|a|an) /i, '');
+const inAlbum = (a, b) => (a.d || 0) - (b.d || 0) || (a.n || 0) - (b.n || 0) || text.compare(a.t, b.t);
+export function songs(sort, books) {
+  const l = S.tracks.filter(t => !t.loose && !!t.b === !!books);
+  return l.sort({title: (a, b) => text.compare(a.t, b.t), artist: (a, b) => text.compare(bare(who(a)), bare(who(b))) || text.compare(a.al, b.al) || inAlbum(a, b), album: (a, b) => text.compare(bare(a.al), bare(b.al)) || inAlbum(a, b), new: (a, b) => (b.at || 0) - (a.at || 0) || text.compare(a.al, b.al) || inAlbum(a, b)}[sort]);
+}
+const albums = books => { const m = new Map(); for (const t of songs('album', books)) { const k = (t.al || '') + '\0' + (t.aa || (t.al ? '' : who(t))); let a = m.get(k); if (!a) m.set(k, a = {key: k, name: t.al || 'No album', who: t.aa || '', y: t.y, s: []}); a.s.push(t); } for (const a of m.values()) if (!a.who) { const w = new Set(a.s.map(who)); a.who = w.size === 1 ? [...w][0] : 'Various artists'; } return [...m.values()]; };
+const artists = () => { const m = new Map(); for (const t of songs('album')) { const w = t.aa && t.aa !== 'Various Artists' ? t.aa : who(t), k = w.toLowerCase(); if (!m.has(k)) m.set(k, {name: w, s: []}); m.get(k).s.push(t); } return [...m.values()].sort((a, b) => text.compare(bare(a.name), bare(b.name))); };
+
+function row(id, k, o = {}) {
+  const t = song(id), r = document.createElement('div'); r.className = 'song-row'; r.tabIndex = 0; r.setAttribute('role', 'button'); r.dataset.id = id; if (o.queue) r.dataset.q = k;
+  if (!t) { r.innerHTML = `${o.move ? `<span class="grip" aria-hidden="true">${icon('grip', 18)}</span>` : ''}<span class="txt"><b style="color:var(--faint)">Not in the library now</b></span><button class="icon more" aria-label="More">${icon('more')}</button>`; }
+  else r.innerHTML = `${o.move ? `<span class="grip" title="Drag to move">${icon('grip', 18)}</span>` : ''}${o.numbers ? `<span class="no">${t.n || ''}</span>` : pic(t, 18)}<span class="txt"><b>${esc(t.t)}</b><small>${esc(o.sub ? o.sub(t, k) : [who(t), !o.numbers && t.al !== who(t) && t.al].filter(Boolean).join(' · '))}</small></span>${S.kept.has(id) ? '<span class="kept" title="Kept on this phone">●</span>' : ''}<time>${t.len ? clock(t.len) : ''}</time><button class="icon more" aria-label="More about ${esc(t.t)}">${icon('more')}</button>`;
+  const go = () => o.play ? o.play(k) : t && play(o.ids, k);
+  r.onclick = e => { if (!e.target.closest('.more,.grip')) go(); }; r.onkeydown = e => { if (e.key === 'Enter' && e.target === r) go(); else if (e.key === 'Delete' && o.remove) o.remove(k); else if (e.altKey && o.move && /^Arrow(Up|Down)$/.test(e.key)) { e.preventDefault(); const to = k + (e.key === 'ArrowUp' ? -1 : 1); if (to >= 0 && to < o.ids.length) { o.move(k, to); setTimeout(() => $$('.song-row').find(x => +x.dataset.k === to)?.focus()); } } };
+  r.dataset.k = k; const m = e => { e.preventDefault(); menu(e, songMenu([id], k, o)); }; $('.more', r).onclick = m; r.oncontextmenu = m; mark(r); return r;
+}
+function songMenu(ids, k, o = {}) {
+  const t = song(ids[0]), l = [];
+  if (t) l.push(['Play next', () => add(ids, true)], ['Add to the queue', () => add(ids)], ['Add to a playlist…', () => toList(ids)]);
+  if (t && native) l.push(ids.every(x => S.kept.has(x)) ? ['Remove from this phone', () => unkeep(ids)] : ['Keep on this phone', () => keepHere(ids)]);
+  if (o.remove) l.push(null, [o.removeName || 'Remove', () => o.remove(k)]);
+  if (t && ids.length === 1) { l.push(null); if (t.al && S.arg?.key === undefined) l.push(['Go to the album', () => { const a = albums().find(a => a.s.some(x => x.id === t.id)); if (a) { S.view = 'albums'; open('library', a); } }]); if (!S.remote) l.push(['Show the file', () => post('show?id=' + t.id)]); l.push(['About this song', () => ask(t.t, `${who(t)}${t.al && t.al !== who(t) ? ' · ' + t.al : ''}${t.y ? ' (' + t.y + ')' : ''}. ${t.f.toUpperCase()}${t.kbps ? ', ' + t.kbps + ' kbps' : ''}${t.hz ? ', ' + t.hz / 1000 + ' kHz' : ''}.`, {plain: true})]); }
+  return l[0] ? l : l.slice(1);
+}
+async function toList(ids) {
+  const items = [['New playlist…', async () => { const n = await ask('New playlist', '', {value: 'My playlist', yes: 'Make it'}); if (n) { await post('playlists/save', {name: n, tracks: ids}); await loadLists(); toast(`“${n}” is made.`); } }], ...(S.lists.length ? [null] : []), ...S.lists.map(p => [p.name, async () => { await post('playlists/save', {...p, tracks: [...p.tracks, ...ids]}); await loadLists(); toast(`Added to “${p.name}”.`); }])];
+  await wait(0); menu({type: 'contextmenu', clientX: innerWidth / 2, clientY: innerHeight / 3}, items);
+}
+// a list of any length: only the rows in view are there
+function list(ids, o = {}) {
+  const el = document.createElement('div'), H = 54, body = $('#body'); el.className = 'list virtual'; el.style.height = ids.length * H + 'px'; o.ids = ids; const have = new Map();
+  const fill = () => { if (!el.isConnected) return; const top = body.scrollTop - el.offsetTop, a = Math.max(0, Math.floor(top / H) - 6), b = Math.min(ids.length, Math.ceil((top + body.clientHeight) / H) + 6); for (const [k, r] of have) if ((k < a || k >= b) && !r.classList.contains('moving') && r !== document.activeElement) { r.remove(); have.delete(k); } for (let k = a; k < b; k++) if (!have.has(k)) { const r = row(ids[k], k, o); r.style.top = k * H + 'px'; el.append(r); have.set(k, r); if (o.move) grab(r, k); } };
+  const grab = (r, k) => $('.grip', r).addEventListener('pointerdown', e => { e.preventDefault(); const y0 = e.clientY + body.scrollTop; r.classList.add('moving'); r.setPointerCapture(e.pointerId); let to = k, y = e.clientY; const go = () => { const d = y + body.scrollTop - y0; r.style.top = k * H + d + 'px'; to = Math.max(0, Math.min(ids.length - 1, Math.round(k + d / H))); for (const [i, x] of have) if (x !== r) x.style.top = (i + (i > k && i <= to ? -1 : i < k && i >= to ? 1 : 0)) * H + 'px'; }; const scroll = setInterval(() => { const b = body.getBoundingClientRect(); if (y < b.top + 40) body.scrollTop -= 9; else if (y > b.bottom - 40) body.scrollTop += 9; else return; go(); }, 16); r.onpointermove = e => { y = e.clientY; go(); }; r.onpointerup = r.onpointercancel = e => { clearInterval(scroll); r.onpointermove = r.onpointerup = r.onpointercancel = null; r.classList.remove('moving'); if (e.type === 'pointerup' && to !== k) o.move(k, to); else refresh(S.tab); }; });
+  body.onscroll = fill; new ResizeObserver(fill).observe(el); setTimeout(fill); return el;
+}
+const move = (a, k, to) => { const b = [...a]; b.splice(to, 0, ...b.splice(k, 1)); return b; };
+const make = h => { const d = document.createElement('div'); d.innerHTML = h; return d; };
+const empty = (h, p, buttons = '') => { const d = make(`<h2>${h}</h2><p>${p}</p>${buttons}`); d.className = 'empty'; return d; };
+
+function drawLibrary(b) {
+  if (!S.tracks.some(t => !t.loose)) {
+    const e = empty(S.scanning ? 'Looking for your music…' : S.remote ? 'No music yet' : 'Where’s your music?', S.scanning ? 'Songs show up here as soon as they’re found.' : S.remote ? 'Add a music folder in Europa on your computer.' : 'Choose the folder your songs are in. Europa only reads them; it never moves or changes them.', S.scanning || S.remote ? '' : '<button class="btn main">Choose a folder</button>'); b.append(e); $('.btn', e)?.addEventListener('click', addFolder); return;
+  }
+  if (S.arg?.s) return drawGroup(b, S.arg);
+  const top = make(`<div class="row"><input type="search" placeholder="Search songs, artists and albums" aria-label="Search"></div><div class="seg" role="group" aria-label="Show">${[['songs', 'Songs'], ['albums', 'Albums'], ['artists', 'Artists'], ['new', 'New'], ['played', 'Played'], ...(S.tracks.some(t => t.b) ? [['books', 'Books']] : [])].map(([k, n]) => `<button data-v="${k}" class="${S.view === k ? 'on' : ''}">${n}</button>`).join('')}</div>`), out = document.createElement('div'); b.append(top, out);
+  const s = $('input', top); s.value = S.find || ''; let timer; s.oninput = () => { clearTimeout(timer); timer = setTimeout(() => { S.find = s.value; show(); }, 120); };
+  top.onclick = e => { const v = e.target.dataset.v; if (v) { S.view = v; remember(); $$('[data-v]', top).forEach(x => x.classList.toggle('on', x.dataset.v === v)); show(); } };
+  const show = async () => {
+    b.scrollTop = 0; out.innerHTML = ''; b.onscroll = null; const words = (S.find || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').split(/\s+/).filter(Boolean), hit = s => { s = s.toLowerCase().normalize('NFD').replace(/\p{M}/gu, ''); return words.every(w => s.includes(w)); }, view = S.view;
+    if (view === 'albums' || view === 'artists') { const l = (view === 'albums' ? albums() : artists()).filter(a => hit(a.name + ' ' + (a.who || ''))); shownIDs = l.flatMap(a => a.s.map(t => t.id)); if (!l.length) return out.append(empty('Nothing found', 'Try fewer letters.')); out.append(groups(l)); return; }
+    if (view === 'books') { const l = albums(true).filter(a => hit(a.name + ' ' + (a.who || ''))); if (!l.length) return out.append(empty('No audiobooks', 'Mark a music folder as audiobooks in Settings, or an album with ••• on its page.')); const g = groups(l.map(a => ({...a, book: true}))); g.querySelectorAll('button').forEach((x, i) => { const k = bookPart(l[i]); if (k > .01) x.querySelector('.cover').insertAdjacentHTML('beforeend', `<i class="over" style="width:${k * 100}%"></i>`); }); out.append(g); return; }
+    let ids, o = {};
+    if (view === 'played') { let p = []; try { p = await api('heard'); } catch { } if (S.view !== 'played' || S.tab !== 'library') return; p = p.filter(x => song(x.id) && hit(all(song(x.id)))); ids = p.map(x => x.id); o.sub = (t, k) => `${who(t)} · ${ago(p[k].at)}`; if (!ids.length) return out.append(empty('Nothing played yet', 'Songs you listen to, here or on your phone, are listed here.')); }
+    else ids = songs(view === 'new' ? 'new' : S.sort).filter(t => hit(all(t))).map(t => t.id);
+    shownIDs = ids; if (!ids.length) return out.append(empty('Nothing found', 'Try fewer letters.'));
+    const bar = make(`<div class="row" style="margin-bottom:6px"><button class="btn" data-a="play">${icon('play', 15)}Play</button><button class="btn" data-a="mix">${icon('shuffle', 17)}Shuffle</button><span class="grow" style="color:var(--faint);text-align:right">${many(ids.length, 'song')}</span>${view === 'songs' ? `<select aria-label="Sort by">${[['title', 'By title'], ['artist', 'By artist'], ['album', 'By album']].map(([k, n]) => `<option value="${k}"${S.sort === k ? ' selected' : ''}>${n}</option>`).join('')}</select>` : ''}</div>`);
+    out.append(bar, list(ids, o)); wire(bar, ids); $('select', bar)?.addEventListener('change', e => { S.sort = e.target.value; remember(); show(); });
+  }; show();
+}
+const all = t => [t.t, t.a, t.aa, t.al, t.g].join(' ');
+const ago = at => { const m = (Date.now() / 1000 - at) / 60; return m < 2 ? 'just now' : m < 60 ? `${m | 0} minutes ago` : m < 1440 ? `${many(m / 60 | 0, 'hour')} ago` : new Date(at * 1000).toLocaleDateString(undefined, {day: 'numeric', month: 'long'}); };
+function wire(bar, ids) { bar.addEventListener('click', e => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'play') play(ids); else if (a === 'mix') { S.shuffle = true; play(ids, Math.random() * ids.length | 0); buttons(); } else if (a === 'more') { menu({type: 'click', currentTarget: e.target.closest('button')}, [...songMenu(ids).filter(x => x), ...(S.arg?.who !== undefined ? [null, ['This is an audiobook', async () => { await post('books', {ids, on: true}); S.view = 'books'; await load(); open('library'); }]] : [])]); } }); }
+function groups(l) {
+  const g = document.createElement('div'); g.className = 'grid'; let n = 0; const more = () => { const f = document.createDocumentFragment(); for (const a of l.slice(n, n + 120)) { const x = document.createElement('button'); x.innerHTML = `${pic(a.s.find(t => t.c), 34)}<b>${esc(a.name)}</b><small>${esc(a.who ?? many(a.s.length, 'song'))}</small>`; x.onclick = () => open('library', a); f.append(x); } n += 120; g.append(f); };
+  more(); if (n < l.length) $('#body').onscroll = () => { const b = $('#body'); if (n < l.length && b.scrollTop + b.clientHeight > b.scrollHeight - 700) more(); }; return g;
+}
+const bookPart = a => { let all = 0, got = 0; for (const t of a.s) { const l = t.len || 1, p = S.progress[t.id]; all += l; got += p ? p.done ? l : Math.min(l, p.pos) : 0; } return all ? got / all : 0; };
+async function drawBook(b, a) {
+  const p = await podTools(), ids = a.s.map(t => t.id), t = a.s.find(t => t.c), all = a.s.reduce((n, t) => n + (t.len || 0), 0), k = bookPart(a), last = ids.filter(x => S.progress[x]).sort((x, y) => (S.progress[y].at || 0) - (S.progress[x].at || 0))[0]; if (S.arg !== a) return;
+  let from = last ? ids.indexOf(last) : 0; if (last && S.progress[last].done && from + 1 < ids.length) from++;
+  const h = make(`<button class="btn" data-a="back" style="margin-bottom:12px">${icon('back', 17)}Books</button><div class="head">${pic(t, 40)}<div class="grow"><h2>${esc(a.name)}</h2><small style="color:var(--soft)">${esc(a.who)}<br>${long(all)}${k > .01 ? `, ${k > .985 ? 'heard' : long(all * (1 - k)) + ' left'}` : ''}</small><div class="row gap"><button class="btn main" data-a="go">${icon('play', 15)}${k > .985 ? 'Start again' : k > .001 ? 'Continue' : 'Start'}</button>${p.speed()}<button class="icon" data-a="bm" aria-label="More">${icon('more')}</button></div></div></div>
+  ${a.s.map((t, i) => `<div class="ep${S.progress[t.id]?.done ? ' heard' : ''}${S.queue[S.i] === t.id ? ' on' : ''}" data-id="${t.id}" data-n="${i}" role="button" tabindex="0"><div class="grow"><b>${esc(t.t)}</b><small>${esc(p.left(t))}</small>${p.line(t.id)}</div></div>`).join('')}`);
+  h.onchange = e => e.target.dataset.speed !== undefined && setSpeed(+e.target.value);
+  h.onclick = guard(async e => { const n = e.target.closest('[data-n]')?.dataset.n, x = e.target.closest('[data-a]'); if (n !== undefined) return play(ids, +n); if (x?.dataset.a === 'back') open('library'); if (x?.dataset.a === 'go') { if (k > .985) { for (const i of ids) delete S.progress[i]; await post('progress', {clear: ids}); play(ids, 0); } else play(ids, from); }
+    if (x?.dataset.a === 'bm') menu({type: 'click', currentTarget: x}, [['Add to the queue', () => add(ids)], ...(native ? [['Keep on this phone', () => keepHere(ids)]] : []), ['Start from the beginning', async () => { for (const i of ids) delete S.progress[i]; await post('progress', {clear: ids}); play(ids, 0); }], null, ['This isn’t an audiobook', async () => { await post('books', {ids, on: false}); await load(); if (S.tracks.find(t => t.id === ids[0])?.b) toast('Europa knows it’s an audiobook from the file itself or its folder’s name.'); else { S.view = 'albums'; } open('library'); }]]); });
+  h.querySelectorAll('.ep').forEach(r => r.onkeydown = e => { if (e.key === 'Enter') r.click(); }); b.append(h);
+}
+const setSpeed = v => { S.speed = v; engine.rate(isTalk(now()) ? v : 1); remember(); };
+let podPart; const podTools = async () => { if (!podPart) { const m = await import('./podcasts.js'); m.meet({esc, api, post, toast, guard, ask, menu, many, ago, long, icon, play, act, songMenu, speed: setSpeed}); podPart = m; } return podPart; };
+async function drawPodcasts(b) { const p = await podTools(); if (S.tab === 'podcasts') p.draw(b); }
+/** Episodes in the queue aren't in the library: what they're called is asked for. */
+async function episodes(ids) { const l = ids.filter(x => x.startsWith('p_') && !song(x)); if (l.length) { const p = await podTools(); for (const x of await api('podcasts/episodes?ids=' + l.join(','))) S.by.set(x.id, p.track(x)); } }
+function drawGroup(b, a) {
+  if (a.book) return drawBook(b, a);
+  const t = a.s.find(t => t.c), ids = a.s.map(t => t.id); shownIDs = ids;
+  const h = make(`<button class="btn" data-a="back" style="margin-bottom:12px">${icon('back', 17)}Back</button><div class="head">${pic(t, 40)}<div class="grow"><h2>${esc(a.name)}</h2><small style="color:var(--soft)">${esc([a.who, a.y].filter(Boolean).join(' · '))}<br>${many(ids.length, 'song')}, ${long(a.s.reduce((n, t) => n + (t.len || 0), 0))}</small><div class="row gap"><button class="btn main" data-a="play">${icon('play', 15)}Play</button><button class="btn" data-a="mix">${icon('shuffle', 17)}Shuffle</button><button class="icon" data-a="more" aria-label="More">${icon('more')}</button></div></div></div>`);
+  wire(h, ids); $('[data-a=back]', h).onclick = () => open('library'); b.append(h, list(ids, {numbers: a.who !== undefined, sub: a.who !== undefined ? t => who(t) : undefined}));
+}
+
+async function loadLists() { S.lists = await api('playlists'); if (native) localStorage.setItem('europa.lists', JSON.stringify(S.lists)); }
+function drawLists(b) {
+  const p = S.arg && S.lists.find(x => x.id === S.arg);
+  if (p) {
+    const ids = p.tracks, good = ids.filter(song); shownIDs = good; const save = guard(async t => { p.tracks = t; draw(); await post('playlists/save', p); await loadLists(); });
+    const h = make(`<div class="row" style="margin-bottom:12px"><button class="btn" data-a="back">${icon('back', 17)}Playlists</button></div><div class="head">${pic(song(good.find(x => song(x).c)), 40)}<div class="grow"><h2>${esc(p.name)}</h2><small style="color:var(--soft)">${many(ids.length, 'song')}, ${long(good.reduce((n, x) => n + (song(x).len || 0), 0))}</small><div class="row gap"><button class="btn main" data-a="play">${icon('play', 15)}Play</button><button class="btn" data-a="mix">${icon('shuffle', 17)}Shuffle</button><button class="icon" data-a="pm" aria-label="More">${icon('more')}</button></div></div></div>`);
+    wire(h, good); $('[data-a=back]', h).onclick = () => open('lists'); $('[data-a=pm]', h).onclick = e => menu(e, listMenu(p)); b.append(h);
+    b.append(ids.length ? list(ids, {play: k => song(ids[k]) && play(good, ids.slice(0, k).filter(song).length), move: (k, to) => save(move(p.tracks, k, to)), remove: k => save(p.tracks.filter((_, i) => i !== k)), removeName: 'Remove from this playlist'}) : empty('Empty so far', 'Press ••• next to a song and choose “Add to a playlist”.')); return;
+  }
+  const h = make(`<div class="row"><button class="btn main" data-a="new">${icon('plus', 17)}New playlist</button>${S.remote ? '' : '<button class="btn" data-a="in">Import</button>'}</div>`); b.append(h);
+  $('[data-a=new]', h).onclick = guard(async () => { const n = await ask('New playlist', '', {value: 'My playlist', yes: 'Make it'}); if (n) { const x = await post('playlists/save', {name: n, tracks: []}); await loadLists(); open('lists', x.id); } });
+  $('[data-a=in]', h)?.addEventListener('click', guard(async () => { for (const f of await pick('.m3u,.m3u8,audio/x-mpegurl', true)) { const r = await api('playlists/import?name=' + encodeURIComponent(f.name.replace(/\.m3u8?$/i, '')), f); if (r.missing) toast(`${many(r.missing, 'song')} from that playlist ${r.missing === 1 ? 'isn’t' : 'aren’t'} in your library.`); } await loadLists(); draw(); }));
+  if (!S.lists.length) return b.append(empty('No playlists yet', 'Make one here, or press ••• next to any song.'));
+  const l = make(''); l.style.marginTop = '10px'; for (const p of S.lists) { const r = document.createElement('div'); r.className = 'song-row'; r.tabIndex = 0; r.setAttribute('role', 'button'); r.innerHTML = `${pic(song(p.tracks.find(x => song(x)?.c)), 18)}<span class="txt"><b>${esc(p.name)}</b><small>${many(p.tracks.length, 'song')}</small></span><button class="icon" aria-label="More about ${esc(p.name)}">${icon('more')}</button>`; r.onclick = e => { if (!e.target.closest('.icon')) open('lists', p.id); }; r.onkeydown = e => { if (e.key === 'Enter' && e.target === r) open('lists', p.id); }; $('.icon', r).onclick = r.oncontextmenu = e => { e.preventDefault(); menu(e, listMenu(p)); }; l.append(r); } b.append(l);
+}
+const listMenu = p => [...(S.remote ? [] : [[friendPart?.sharing('music', p.id) ? 'Stop sharing with friends' : 'Share with friends', async () => (await friendTools()).share('music', p.id, p.name)]]), ['Play', () => play(p.tracks.filter(song))], ['Add to the queue', () => add(p.tracks.filter(song))], ...(native ? [['Keep on this phone', () => keepHere(p.tracks.filter(song))]] : []), ['Rename…', async () => { const n = await ask('Rename', '', {value: p.name, yes: 'Rename'}); if (n) { await post('playlists/save', {...p, name: n}); await loadLists(); draw(); } }], ...(S.remote ? [] : [['Burn to a CD…', () => { S.burn = p.id; S.disc = 'burn'; open('disc'); }]]), ...(native ? [] : [['Save as a file (M3U)', () => { const a = document.createElement('a'); a.href = 'api/playlists/export?id=' + p.id; a.download = ''; a.click(); }]]), null, ['Delete…', async () => { if (await ask(`Delete “${p.name}”?`, 'The songs themselves stay.', {yes: 'Delete'})) { await post('playlists/delete?id=' + p.id); await loadLists(); open('lists'); } }]];
+
+function drawQueue(b) {
+  shownIDs = S.queue; if (!S.queue.length) return b.append(empty('Nothing in the queue', 'Play a song, an album or a playlist, and what comes next is listed here.'));
+  const left = S.queue.slice(Math.max(0, S.i)).reduce((n, x) => n + (song(x)?.len || 0), 0), h = make(`<div class="row" style="margin-bottom:8px"><span class="grow" style="color:var(--soft)">${many(S.queue.length, 'song')}, ${long(left)} to go</span><button class="btn" data-a="save">Save as a playlist</button><button class="btn" data-a="clear">Clear</button></div>`);
+  $('[data-a=save]', h).onclick = guard(async () => { const n = await ask('Save as a playlist', '', {value: 'My playlist', yes: 'Save'}); if (n) { await post('playlists/save', {name: n, tracks: S.queue}); await loadLists(); toast(`“${n}” is saved.`); } }); $('[data-a=clear]', h).onclick = () => { const id = S.queue[S.i]; S.base = id ? [id] : []; if (engine.playing) setQueue([id], 0); else { engine.stop(); setQueue([], -1); songChanged(); } };
+  b.append(h, list(S.queue, {queue: true, play: k => engine.go(k), move: (k, to) => { const i = S.i; setQueue(move(S.queue, k, to), i === k ? to : k < i && to >= i ? i - 1 : k > i && to <= i ? i + 1 : i); }, remove: k => { const q = S.queue.filter((_, i) => i !== k); if (k === S.i) { if (!q.length) { engine.stop(); setQueue([], -1); songChanged(); return; } const p = engine.playing; S.queue = q; S.i = Math.min(k, q.length - 1); engine.set(q, S.i, p); refresh('queue'); } else setQueue(q, k < S.i ? S.i - 1 : S.i); }, removeName: 'Remove from the queue'})); setTimeout(() => { if (S.i > 3) $('#body').scrollTop = S.i * 54 - 60; });
+}
+
+const PRESETS = {Flat: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], 'More bass': [7, 6, 4, 1, 0, 0, 0, 0, 0, 0], 'Clear voices': [-3, -2, 0, 2, 4, 4, 2, 0, 0, -1], Rock: [5, 4, 1, -2, -2, 1, 3, 4, 4, 4], Electronic: [6, 5, 2, 0, -2, 1, 1, 3, 5, 5], Classical: [0, 0, 0, 0, 0, 0, -2, -3, -3, -4], 'Quiet evening': [4, 3, 1, 0, 0, -1, -2, -3, -4, -5]};
+function drawSound(b) {
+  const d = make(`<label class="set"><span>Equalizer</span><input type="checkbox" data-on ${S.eqOn ? 'checked' : ''}></label><div class="row"><select aria-label="Preset"><option value="">Choose a sound…</option>${Object.keys(PRESETS).map(k => `<option${String(PRESETS[k]) === String(S.eq) ? ' selected' : ''}>${k}</option>`).join('')}</select></div><div class="eq">${BANDS.map((f, i) => `<label><span>${S.eq[i] > 0 ? '+' : ''}${S.eq[i]}</span><input type="range" min="-12" max="12" step="1" value="${S.eq[i]}" data-i="${i}" aria-label="${f} hertz"><span>${f < 1000 ? f : f / 1000 + 'k'}</span></label>`).join('')}</div>${native ? '' : `<label class="set" style="margin-top:14px"><span>Balance</span><input type="range" min="-1" max="1" step=".05" value="${S.balance}" data-bal></label>`}`); b.append(d);
+  d.oninput = e => { const t = e.target; if (t.dataset.i !== undefined) { S.eq[t.dataset.i] = +t.value; t.previousElementSibling.textContent = (t.value > 0 ? '+' : '') + t.value; S.eqOn = $('[data-on]', d).checked = true; equalize(); } else if (t.dataset.bal !== undefined) act('balance', +t.value); };
+  d.onchange = e => { const t = e.target; if (t.dataset.on !== undefined) { S.eqOn = t.checked; equalize(); } else if (t.tagName === 'SELECT' && t.value) { S.eq = [...PRESETS[t.value]]; S.eqOn = true; equalize(); draw(); } };
+}
+
+const addFolder = guard(async () => { let r = await post('folders/add'); if (r.type) { const p = await ask('Where’s your music?', 'Type the whole place of the folder, like /home/name/Music', {value: '', yes: 'Add'}); if (!p) return; r = await post('folders/add?path=' + encodeURIComponent(p)); } if (r.added) { S.scanning = true; refresh('library', 'look'); } });
+
+function drawPhone(b) { b.append(make('<p>One moment…</p>')); paintPhone(b); }
+const paintPhone = guard(async b => {
+  let s = await api('share'), code = '', url = s.places[0]?.url || ''; const d = make('');
+  const paint = () => {
+    d.innerHTML = `<label class="set"><span>Share my music with my own devices</span><input type="checkbox" data-on ${s.on ? 'checked' : ''}><small>Listen on your phone, or on another computer. Europa then keeps running when you close its window.</small></label>${s.error ? `<div class="note bad">${esc(s.error)}</div>` : ''}
+    ${!s.on ? '' : `<h2>Connect a phone</h2><p>1. Install the Europa app (Europa.apk) on the phone.<br>2. Press the button below, then type the address and the code into the app.</p>
+    ${code ? `<div class="note"><div class="row" style="align-items:flex-start;gap:18px"><div class="grow"><small>Code</small><div class="code">${code}</div><small>Works once, for ten minutes.</small></div><img class="qr" src="api/share/qr?url=${encodeURIComponent(url + '/#' + code)}" alt="A picture code with the address"></div><small>In a browser on the phone, scan the picture instead. That works without the app.</small></div>` : '<div class="row gap"><button class="btn main" data-a="code">Make a code</button></div>'}
+    <h2>Addresses</h2>${s.places.map(p => `<div class="line-item"><div class="grow"><span class="addr">${esc(p.url)}</span><small>${esc(p.about)}</small></div></div>`).join('') || '<p>This computer isn’t on a network.</p>'}
+    ${s.places.some(p => p.about.startsWith('anywhere')) ? '' : `<div class="note">These work at home. To listen from anywhere, install <b>Tailscale</b> (free) on this computer and on the phone, and sign in on both with the same account. An address that works everywhere then shows up here.</div>`}
+    <p style="margin-top:10px">Windows may ask whether Europa may use the network: choose “Allow”. Your music can only be reached while this computer is on and awake.</p>
+    ${s.devices.length ? `<h2>Connected devices</h2>${s.devices.map(x => `<div class="line-item"><div class="grow">${esc(x.name)}<small>Last here ${ago(new Date(x.seen) / 1000)}</small></div><button class="btn" data-x="${x.id}">Remove</button></div>`).join('')}` : ''}`}`;
+  }; paint(); b.innerHTML = ''; b.append(d);
+  S.sharePing = guard(async () => { s = await api('share'); if (code && s.devices.length) code = ''; paint(); toast('A device is connected.'); });
+  d.onchange = guard(async e => { if (e.target.dataset.on !== undefined) { try { s = await post('share?on=' + (e.target.checked ? 1 : 0)); url = s.places[0]?.url || ''; } finally { code = ''; paint(); } } });
+  d.onclick = guard(async e => { const t = e.target.closest('button'); if (!t) return; if (t.dataset.a === 'code') { code = (await post('share/code')).code; paint(); } if (t.dataset.x && await ask('Remove this device?', 'It can’t play your music any more, until you connect it again.', {yes: 'Remove'})) { s = await post('share/remove?id=' + t.dataset.x); paint(); } });
+});
+
+function drawLook(b) {
+  const L = S.look, d = make(`${native ? '<div class="row" style="margin-bottom:6px"><button class="btn" data-a="sound">Sound and equalizer</button></div>' : ''}<h2>Moon and colors</h2><div class="swatches">${Object.entries(THEMES).map(([k, [n, i, p]]) => `<button class="sw ${L.theme === k ? 'on' : ''}" data-theme="${k}" style="--a:${i};--b:${p}"><i></i>${n}</button>`).join('')}</div>
+  <div class="set"><span>Your own colors</span><span class="row"><input type="color" value="${L.ice}" data-c="ice" aria-label="Color of the ice"><input type="color" value="${L.deep}" data-c="deep" aria-label="Color of the shadows"></span></div>
+  <label class="set"><span>Europa turns</span><select data-n="spin">${[[0, 'Not at all'], [.4, 'Slowly'], [1, 'Calmly'], [2.5, 'Quickly']].map(([v, n]) => `<option value="${v}"${L.spin === v ? ' selected' : ''}>${n}</option>`).join('')}</select><small>You can also turn it with your finger or mouse.</small></label>
+  <label class="set"><span>Show the album’s cover on the moon</span><input type="checkbox" data-b="art" ${L.art ? 'checked' : ''}></label>${native ? '' : `<label class="set"><span>Show the sound around the ring</span><input type="checkbox" data-b="bars" ${L.bars ? 'checked' : ''}></label>`}
+  <h2>Sky</h2><label class="set"><span>Background</span><select data-k="sky">${Object.entries(SKIES).map(([k, n]) => `<option value="${k}"${L.sky === k ? ' selected' : ''}>${n}</option>`).join('')}</select></label><label class="set"><span>How many stars</span><input type="range" min=".2" max="2.5" step=".1" value="${L.many}" data-n="many"></label><label class="set"><span>Stars twinkle</span><input type="checkbox" data-b="twinkle" ${L.twinkle ? 'checked' : ''}></label><label class="set"><span>How solid the panels are</span><input type="range" min=".3" max=".95" step=".05" value="${L.glass}" data-n="glass"></label>
+  ${native ? '' : `<h2>Classic Winamp skins</h2><p>Turns Europa into the little classic player. Any classic skin (a .wsz file) works.</p><div class="row gap"><select data-skin aria-label="Skin"><option value="">Europa’s own look</option><option value="*">Europa Classic</option></select>${S.remote ? '' : '<button class="btn" data-a="skin">Add a skin</button><button class="btn" data-a="unskin" hidden>Delete</button>'}</div>`}
+  <div data-more></div>`); b.append(d);
+  const paintSkins = guard(async () => { if (native) return; const l = await api('skins'), s = $('[data-skin]', d); s.innerHTML = '<option value="">Europa’s own look</option><option value="*">Europa Classic</option>' + l.map(n => `<option>${esc(n)}</option>`).join(''); s.value = L.skin; const x = $('[data-a=unskin]', d); if (x) x.hidden = !L.skin || L.skin === '*'; }); paintSkins();
+  d.oninput = e => { const t = e.target; if (t.dataset.c) { L[t.dataset.c] = t.value; L.theme = 'own'; $$('.sw', d).forEach(x => x.classList.remove('on')); } else if (t.dataset.n) L[t.dataset.n] = +t.value; else if (t.dataset.b) { L[t.dataset.b] = t.checked; if (t.dataset.b === 'art') songChanged(); } else if (t.dataset.k) L[t.dataset.k] = t.value; else return; dress(); remember(); };
+  $('[data-skin]', d)?.addEventListener('change', e => { L.skin = e.target.value; remember(); classic(); paintSkins(); });
+  d.onclick = guard(async e => {
+    const t = e.target.closest('button'); if (!t) return;
+    if (t.dataset.theme) { L.theme = t.dataset.theme; [, L.ice, L.deep] = THEMES[L.theme]; $$('.sw', d).forEach(x => x.classList.toggle('on', x === t)); $('[data-c=ice]', d).value = L.ice; $('[data-c=deep]', d).value = L.deep; dress(); remember(); }
+    if (t.dataset.a === 'sound') open('eq');
+    if (t.dataset.a === 'skin') { for (const f of await pick('.wsz,.zip')) { const n = f.name.replace(/\.(wsz|zip)$/i, ''); await api('skins/add?name=' + encodeURIComponent(n), f); toast(`“${n}” is added. Choose it in the list.`); } paintSkins(); }
+    if (t.dataset.a === 'unskin' && await ask(`Delete “${L.skin}”?`, '', {yes: 'Delete'})) { await post('skins/delete?name=' + encodeURIComponent(L.skin)); L.skin = ''; remember(); paintSkins(); }
+  });
+  paintMore($('[data-more]', d));
+}
+const paintMore = guard(async d => {
+  if (S.remote) {
+    const c = native ? JSON.parse(native.connection()) : null, kept = [...S.kept].filter(song);
+    d.innerHTML = `${native ? `<h2>On this phone</h2><p>${kept.length ? `${many(kept.length, 'song')} kept here. They play without a connection.` : 'Press ••• next to a song, album or playlist and choose “Keep on this phone”. It then plays without a connection.'}</p>${kept.length ? '<div class="row gap"><button class="btn" data-a="play">Play them</button><button class="btn" data-a="drop">Remove all</button></div>' : ''}<h2>Connection</h2><p>${esc(c.url)}</p><div class="row gap"><button class="btn" data-a="leave">Connect to another computer</button></div>` : ''}<h2>About</h2><p>Europa ${esc(native ? native.version() : S.version)}, by Solless.</p>`;
+    d.onclick = guard(async e => { const a = e.target.dataset.a; if (a === 'play') play(kept); if (a === 'drop' && await ask('Remove all songs from this phone?', 'They stay on your computer.', {yes: 'Remove'})) unkeep([...S.kept]); if (a === 'leave' && await ask('Connect to another computer?', 'Songs kept on this phone are removed. You’ll need a new code.', {yes: 'Go on'})) native.leave(); }); return;
+  }
+  const paint = async () => {
+    const [folders, f] = await Promise.all([api('folders'), api('lastfm')]);
+    d.innerHTML = `<h2>Music folders</h2>${folders.map(x => `<div class="line-item"><span class="grow" style="overflow-wrap:anywhere">${esc(x.path)}<label class="row" style="margin-top:6px;color:var(--soft);font-size:13px"><input type="checkbox" data-book="${esc(x.path)}" ${x.book ? 'checked' : ''}>These are audiobooks</label></span><button class="btn" data-rm="${esc(x.path)}">Remove</button></div>`).join('') || '<p>None yet.</p>'}<div class="row gap"><button class="btn main" data-a="add">Add a folder</button>${folders.length ? `<button class="btn" data-a="scan">${S.scanning ? 'Looking…' : 'Look for new songs'}</button>` : ''}</div>
+    <h2>Last.fm</h2>${f.user ? `<p>Connected as <b>${esc(f.user)}</b>. What you play, here and on your phone, is added to your profile.${f.waiting ? ` ${many(f.waiting, 'song')} waiting to be sent.` : ''}</p>${f.problem ? `<div class="note bad">${esc(f.problem)}</div>` : ''}<div class="row gap">${/connect again/.test(f.problem) ? '<button class="btn main" data-a="fmgo">Connect again</button>' : ''}<button class="btn" data-a="fmleave">Disconnect</button></div>` : f.connecting ? `<p>Last.fm has opened in your browser. Press “Yes, allow access” there, then come back here.</p><div class="row gap"><button class="btn main" data-a="fmdone">I’ve allowed it</button><button class="btn" data-a="fmleave">Cancel</button></div>` : `<p>Shows what you’re listening to on your Last.fm profile, and keeps your history there.</p>${f.ready ? '<div class="row gap"><button class="btn main" data-a="fmgo">Connect</button></div>' : `<p>First time only: <button class="addr" data-a="fmpage" style="text-decoration:underline">get a free key from Last.fm</button>. Type any name, leave the callback address empty, and copy the two codes it gives you to here.</p><div style="display:grid;gap:8px;margin-top:10px"><input type="text" name="key" placeholder="API key" aria-label="API key" autocomplete="off" spellcheck="false"><input type="password" name="secret" placeholder="Shared secret" aria-label="Shared secret" autocomplete="off"></div><div class="row gap"><button class="btn main" data-a="fmgo">Connect</button></div>`}`}
+    <h2>Europa</h2>${S.browsers.length > 1 ? `<label class="set"><span>Draw Europa’s window with</span><select data-browser><option value="">${S.browsers[0].id === 'brave' ? 'Brave (chosen by itself)' : 'Whatever is there'}</option>${S.browsers.map(x => `<option value="${x.id}"${x.id === S.browser ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select><small>Brave keeps most advertisements out of the videos. Takes effect the next time you open Europa.</small></label>` : ''}${S.canAutostart ? `<label class="set"><span>Small player on top of other windows</span><input type="checkbox" data-pop ${S.popout ? 'checked' : ''}><small>Shows up while something plays and Europa isn’t in front. Drag it where you like; double-click it to come back.</small></label><label class="set"><span>Start with Windows</span><input type="checkbox" data-auto ${S.autostart ? 'checked' : ''}><small>Without a window, so that your phone can reach your music. Turn on sharing under Phone as well.</small></label>` : ''}<div class="row gap"><button class="btn" data-a="quit">Close Europa completely</button></div><p style="margin-top:14px">Europa ${esc(S.version)}, by Solless. <a href="licenses.txt" target="_blank">Licenses</a> · <a href="CREDITS.txt" target="_blank">Where the pictures come from</a></p>`;
+  }; await paint(); S.fmPing = () => { if (d.isConnected && !$('input[name=key]:focus,input[name=secret]:focus', d)) paint(); };
+  d.onchange = guard(async e => { if (e.target.dataset.book !== undefined) { e.stopPropagation(); await post('books', {folder: e.target.dataset.book, on: e.target.checked}); toast(e.target.checked ? 'They’re in the Library now, under Books.' : 'They’re ordinary music again.'); } if (e.target.dataset.pop !== undefined) { e.stopPropagation(); S.popout = e.target.checked; remember(); popout(); } if (e.target.dataset.browser !== undefined) { e.stopPropagation(); S.browser = e.target.value; keep(); toast('Close Europa’s window and open it again to use it.'); } if (e.target.dataset.auto !== undefined) { e.stopPropagation(); await post('autostart?on=' + (e.target.checked ? 1 : 0)); S.autostart = e.target.checked; } });
+  d.onclick = guard(async e => {
+    const t = e.target.closest('button'), a = t?.dataset.a; if (!t) return;
+    if (t.dataset.rm && await ask('Remove this folder from Europa?', 'The music itself stays where it is.', {yes: 'Remove'})) { await post('folders/remove?path=' + encodeURIComponent(t.dataset.rm)); await paint(); }
+    if (a === 'add') { await addFolder(); await paint(); } if (a === 'scan') { S.scanning = true; await post('scan'); await paint(); }
+    if (a === 'fmpage') await post('lastfm/page'); if (a === 'fmgo') { const k = $('[name=key]', d); if (k && (!k.value.trim() || !$('[name=secret]', d).value.trim())) return toast('Fill in both codes from Last.fm.'); t.disabled = true; try { await post('lastfm/connect', k ? {key: k.value, secret: $('[name=secret]', d).value} : {}); } finally { t.disabled = false; } await paint(); }
+    if (a === 'fmdone') { await post('lastfm/finish'); await paint(); toast('Last.fm is connected.'); } if (a === 'fmleave') { await post('lastfm/leave'); await paint(); }
+    if (a === 'quit' && await ask('Close Europa completely?', 'Your phone can’t play your music until you open Europa again.', {yes: 'Close'})) { engine.pause(); keep(); await wait(200); await post('quit'); }
+  });
+});
+
+// ---- friends
+
+let friendPart; const friendTools = async () => { if (!friendPart) { const m = await import('./friends.js'); m.meet({esc, api, post, toast, guard, ask, menu, many, ago, icon, pick, loadLists, videos: videoTools, current, drive, stash, unstash, followSong, followVideo, followNothing: () => { if (!engine.playing) return; engine.pause(); }}); friendPart = m; } return friendPart; };
+async function drawFriends(b) { const p = await friendTools(); if (S.tab === 'friends') p.draw(b); }
+const leaveRoom = () => friendPart?.leave();
+/** What's on now, for the others in the room. */
+function current() {
+  const v = videoPart?.showing(); if (v && (v.playing || !engine.playing)) return {kind: 'video', id: v.video, t: v.title, by: v.who, playing: v.playing, pos: v.pos, len: v.len};
+  const t = now(); return t && !t.far && !t.r ? {kind: 'music', id: t.id, t: t.t, by: t.a || t.aa || '', al: t.al || '', len: length(), c: !!t.c, f: t.f, playing: engine.playing, pos: engine.time, next: S.queue[engine.after?.() - 1] || ''} : null;
+}
+function drive(what, v, at) { // someone in our room pressed something
+  const c = current(); if (!c) return; if (c.kind === 'video') { if (at !== undefined && Math.abs(at - c.pos) > 2) videoPart.drive('seek', at); videoPart.drive(what, v); return; }
+  if (what === 'play' ? !engine.playing : what === 'pause' ? engine.playing : true) act(what === 'pause' ? 'play' : what, v);
+}
+const stash = () => { const o = {queue: S.queue, base: S.base, i: S.i, at: engine.time}; engine.pause(); return o; };
+function unstash(o) { engine.pause(); engine.repeat(S.repeat); videoPart?.close(); S.queue = o.queue; S.base = o.base; S.i = o.i; if (S.queue.length) engine.set(S.queue, S.i, false, o.at); else { engine.stop(); engine.relist([], -1); } songChanged(); buttons(); refresh('queue'); }
+let settled = 0;
+function followSong(t, on, pos) {
+  videoPart?.close(); S.by.set(t.id, t); if (S.queue[S.i] !== t.id) { S.queue = [t.id]; S.base = [t.id]; S.i = 0; settled = Date.now() + 2500; engine.repeat('off'); engine.set(S.queue, 0, on, pos); refresh('queue'); return; }
+  if (on !== engine.playing && !(on && t.len && pos > t.len - 1)) { on ? engine.play() : engine.pause(); if (!on) engine.seek(pos); } if (on && Math.abs(engine.time - pos) > 1.2 && Date.now() > settled && !(t.len && pos > t.len - 2)) { settled = Date.now() + 2500; engine.seek(pos); }
+}
+async function followVideo(v, on, pos) { engine.pause(); (await videoTools()).follow(v, on, pos); }
+// friends see what's on; the others in the room follow it
+let onAir = ''; function noted() {
+  popout(); if (native || S.remote) return; friendPart?.state(); const v = videoPart?.showing(), t = now(), x = v?.playing ? {kind: 'video', title: v.title, by: v.who, left: v.len - v.pos} : engine.playing && t ? {kind: 'music', title: t.t, by: t.a || t.aa || '', left: length() - engine.time} : {kind: '', title: '', by: '', left: 0}, k = x.kind + x.title;
+  if (k !== onAir) { onAir = k; post('friends/now', {...x, left: Number.isFinite(x.left) ? x.left : 0}).catch(() => { onAir = ''; }); }
+}
+let videoPart; const videoTools = async () => { videoPart ||= await import('./videos.js'); videoPart.meet({esc, api, post, toast, guard, ask, menu, make, many, ago, icon, open, native, told: noted, guest: () => !!friendPart?.guest(), steer: (...a) => friendPart?.steer(...a), leaveRoom: () => friendPart?.guest() ? (leaveRoom(), true) : false, shared: id => friendPart?.sharing('video', id), share: async (id, name) => (await friendTools()).share('video', id, name), pauseMusic: () => engine.playing && engine.pause()}); return videoPart; };
+async function drawVideos(b) { const p = await videoTools(); if (S.tab === 'videos') p.draw(b); }
+let discPart; async function drawDisc(b) { discPart ||= await import('./cd.js'); if (S.tab === 'disc') discPart.draw(b, {esc, api, post, toast, guard, many, ask, make, long, open, refresh, loadLists, icon}); }
+
+// ---- songs kept on the phone
+
+const keepHere = ids => { const l = ids.filter(x => !S.kept.has(x)); native.keep(songsFor(l)); toast(`Copying ${many(l.length, 'song')} to this phone…`); };
+const songsFor = l => JSON.stringify(l.map(about));
+const unkeep = ids => { native.unkeep(JSON.stringify(ids)); for (const x of ids) S.kept.delete(x); refresh(S.tab); };
+
+// ---- how it looks
+
+let paintSky, drawMoon, turn = .36, tip = .12, speed = 0, level = [], beat = 0, lastFrame = 0;
+function dress() {
+  const L = S.look, r = document.documentElement.style, blend = (a, b, k) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('');
+  r.setProperty('--ice', L.ice); r.setProperty('--deep', L.deep); r.setProperty('--deep2', blend(L.deep, L.ice, .24)); r.setProperty('--deep3', blend(L.deep, L.ice, .46)); r.setProperty('--glass', L.glass);
+  document.body.classList.toggle('art', L.art); paintSky({kind: L.sky, ice: L.ice, deep: L.deep, many: L.many, move: L.twinkle}); redraw = true;
+}
+let redraw = true;
+function frame(t) {
+  requestAnimationFrame(frame); if (document.hidden || !drawMoon || winamp || t - lastFrame < 31 || !$('#screen').hidden) return; const dt = Math.min(.1, (t - lastFrame) / 1000); lastFrame = t;
+  if (innerWidth <= 760 && S.tab) return; // it's covered
+  const L = S.look, data = L.bars ? engine.bars() : null; let low = 0; if (data) for (let i = 2; i < 10; i++) low += data[i] / 255 / 8; beat += ((data ? Math.max(0, low - .45) * 1.1 : 0) - beat) * .25;
+  speed *= .955; const calm = matchMedia('(prefers-reduced-motion:reduce)').matches ? 0 : L.spin; turn = (turn - dt * calm / 95 + speed) % 1;
+  const c = $('#moon'), size = Math.round(Math.min(1400, c.clientWidth * Math.min(2, devicePixelRatio || 1)));
+  if (size && (calm || Math.abs(speed) > 1e-5 || beat > .002 || redraw || c.width !== size)) { drawMoon({turn, tip, size, ice: L.ice, deep: L.deep, beat}); redraw = false; }
+  if (L.bars && !native) bars($('#bars'), data, [getComputedStyle(document.documentElement).getPropertyValue('--deep3'), L.ice], level); else if (level.length) { $('#bars').width = 0; level = []; }
+  if (engine.playing) progress();
+}
+function handle() { // turned by hand
+  const c = $('#moon'); c.addEventListener('pointerdown', e => { c.setPointerCapture(e.pointerId); let x = e.clientX, y = e.clientY; const k = 1 / (c.clientWidth / 1.5 * Math.PI); speed = 0; c.onpointermove = e => { speed = (x - e.clientX) * k; turn = turn + speed; tip = Math.max(-1.1, Math.min(1.1, tip + (e.clientY - y) * k * 5)); x = e.clientX; y = e.clientY; redraw = true; }; c.onpointerup = c.onpointercancel = () => { c.onpointermove = null; }; });
+}
+
+async function classic() {
+  const n = S.look.skin; if (winamp && (!n || n !== winamp.name)) { winamp.close(); winamp = null; $('#winamp').hidden = true; $('#app').hidden = false; }
+  if (n && !winamp) try { const m = await import('./skin.js'); const r = await fetch(n === '*' ? 'europa.wsz' : 'api/skin?name=' + encodeURIComponent(n)); if (!r.ok) throw new Error('That skin is gone.'); winamp = await m.wear($('#winamp'), await r.arrayBuffer(), n, {S, act, engine, song, now, who, length, setQueue, equalize, remember, clock, leave: () => { S.look.skin = ''; remember(); classic(); refresh('look'); }, files: () => { S.look.skin = ''; classic(); open('library'); }}); $('#winamp').hidden = false; $('#app').hidden = true; winamp.start(); }
+    catch (e) { oops(e); S.look.skin = ''; remember(); }
+}
+
+// ---- starting
+
+const take = l => { S.tracks = l.tracks; const apart = [...S.by].filter(([k]) => /^[pf]_/.test(k)); S.by = new Map([...l.tracks.map(t => [t.id, t]), ...apart]); S.scanning = l.scanning; S.folders = l.folders; };
+async function load() { const l = await api('library'); if (native) native.store('library', JSON.stringify(l)); S.away = false; take(l); S.progress = await api('progress').catch(() => S.progress); await loadLists(); }
+function loadKept() { // a phone keeps a copy of the list, so that it opens at once and also without a connection
+  const l = native?.stored('library'); if (!l) return false; try { take(JSON.parse(l)); S.lists = JSON.parse(localStorage.getItem('europa.lists') || '[]'); } catch { return false; }
+  load().then(() => { refresh('library', 'lists', 'queue'); songChanged(); }).catch(e => { if (e.status === 401) { native.forget(); location.reload(); } else { S.away = true; toast('Your computer can’t be reached. Songs kept on this phone still play.'); } }); return true;
+}
+function live() {
+  if (S.remote) { if (!native) addEventListener('focus', () => load().then(() => refresh('library', 'lists')).catch(() => { })); return; }
+  const e = new EventSource('api/live'); let lost;
+  const on = (n, fn) => e.addEventListener(n, x => guard(fn)(JSON.parse(x.data)));
+  on('scan', async d => { S.scanning = d.busy; if (d.error) toast(d.error); if (d.busy && d.found) { const p = $('.empty p'); if (p && S.tab === 'library') p.textContent = `${d.found.toLocaleString()} songs so far.`; } if (!d.busy) { const n = S.tracks.length; await load(); if (!(S.arg && S.tab === 'library')) refresh('library'); refresh('lists', 'queue'); songChanged(); if (S.tab === 'look') S.fmPing?.(); if (S.tracks.length > n) toast(`${many(S.tracks.length - n, 'new song')}.`); } });
+  on('playlists', async () => { await loadLists(); if (S.tab === 'lists' && !S.arg) refresh('lists'); }); on('opened', opened); on('disc', d => discPart?.job(d)); on('videos', () => videoPart?.changed()); on('do', w => popped_(w)); on('podcasts', () => podPart?.changed()); on('friends', async x => (friendPart || x?.new) && (await friendTools()).changed(x)); on('friend', async x => (await friendTools()).hear(x)); on('share', () => S.tab === 'phone' && S.sharePing?.()); on('lastfm', () => S.tab === 'look' && S.fmPing?.()); on('played', () => S.view === 'played' && S.tab === 'library' && !S.arg && refresh('library'));
+  on('quit', () => { e.close(); engine.pause(); window.close(); setTimeout(() => { document.body.innerHTML = '<div class="empty" style="position:fixed;inset:0;place-content:center"><h1>Europa is closed.</h1><p>You can close this window.</p></div>'; }, 300); });
+  e.onerror = () => { clearTimeout(lost); lost = setTimeout(() => e.readyState !== 1 && toast('Europa stopped. Close this window and open Europa again.'), 4000); }; e.onopen = () => clearTimeout(lost);
+}
+async function opened() { const ids = await api('opened'); if (ids?.length) { await load(); play(ids); } }
+
+function connect(why) { // on a phone or another computer, the first time
+  const c = $('#connect'); document.body.classList.remove('loading'); $('#app').hidden = true; c.hidden = false; const hash = decodeURIComponent(location.hash.slice(1));
+  c.innerHTML = `<form><img src="icon.png" alt=""><h1>EUROPA</h1><p>On your computer, open Europa and choose <b>Phone</b>, then “Make a code”.</p>${native ? '<label>Address<input name="url" type="text" inputmode="url" autocapitalize="none" autocomplete="off" spellcheck="false" placeholder="http://192.168.1.20:47960" required></label>' : ''}<label>Code<input name="code" type="text" autocapitalize="characters" autocomplete="off" spellcheck="false" placeholder="ABCD-EFGH" value="${esc(hash)}" required></label><div class="err" role="alert">${esc(why || '')}</div><button class="btn main">Connect</button></form>`;
+  const f = $('form', c); f.onsubmit = async e => {
+    e.preventDefault(); const b = $('.btn', f); b.disabled = true; $('.err', f).textContent = '';
+    try { if (native) { let u = f.url.value.trim().replace(/\/+(#.*)?$/, ''); if (!/^https?:\/\//.test(u)) u = 'http://' + u; if (!/:\d+$/.test(u) && u.startsWith('http://')) u += ':47960'; const r = await new Promise(r => { replies.set(++calls, r); native.pair(calls, u, f.code.value); }); if (r.status !== 200) throw new Error(r.status ? (() => { try { return JSON.parse(r.text).error; } catch { return 'That address isn’t Europa.'; } })() : 'Europa can’t be reached there. Check the address, and that the phone is on the same network or Tailscale is on.'); }
+      else await post('pair', {code: f.code.value, name: /iPhone|iPad|Android|Windows|Mac|Linux/.exec(navigator.userAgent)?.[0] + ' browser', cookie: true}); history.replaceState(null, '', location.pathname); location.reload(); } catch (e) { $('.err', f).textContent = e.message; b.disabled = false; }
+  };
+}
+
+const began = Date.now();
+async function start() {
+  paintSky = sky($('#sky')); $('#shut').innerHTML = icon('close'); if (matchMedia('(pointer:coarse)').matches) document.body.classList.add('touch');
+  S.remote = !!native; let v = {};
+  if (native) { S.kept = new Set(JSON.parse(native.kept())); if (!JSON.parse(native.connection()).url) { dress(); return connect(); } recall(JSON.parse(localStorage.getItem('europa.v1') || '{}')); }
+  else try { v = await api('settings'); S.remote = !!v.remote; S.version = v.version; S.windows = v.windows; S.autostart = v.autostart; S.canAutostart = v.canAutostart; S.browsers = v.browsers || []; recall(S.remote ? JSON.parse(localStorage.getItem('europa.v1') || '{}') : v.settings); } catch (e) { dress(); if (e.status === 401 && !/icon/.test(e.message)) return connect(); document.body.classList.remove('loading'); $('#app').hidden = true; $('#connect').hidden = false; $('#connect').innerHTML = `<p>${esc(e.message)}</p>`; return; }
+  dress(); try { if (!loadKept()) await load(); } catch (e) { if (S.remote && e.status === 401) { if (native) native.forget(); return connect('This device was disconnected. Make a new code.'); } if (!native) throw e; toast(e.message); }
+  engine = native ? new AppEngine(tell, about) : new WebEngine(tell); window.engine = engine; ring = dial($('#dial'), act); engine.repeat(S.repeat); engine.volume(S.muted ? 0 : S.volume); engine.balance(S.balance); engine.eq(S.eqOn, S.eq, S.pre);
+  const old = native ? {at: 0} : S.remote ? JSON.parse(localStorage.getItem('europa.v1') || '{}') : v.settings;
+  await episodes(S.queue).catch(() => { }); engine.resume = resumeAt;
+  const still = native ? JSON.parse(native.state()) : null;
+  if (still?.id) { S.queue = still.queue; S.i = still.i; await episodes(S.queue).catch(() => { }); engine.hear(still); }
+  else { const id = S.queue[S.i]; S.queue = S.queue.filter(song); S.i = S.queue.indexOf(id); if (S.i < 0 && S.queue.length) S.i = 0; if (S.queue.length) engine.set(S.queue, S.i, false, song(id) ? old?.at || 0 : 0); else S.i = -1; }
+  tabs(); buttons(); songChanged(); handle(); live(); document.body.classList.remove('loading');
+  $('#tabs').onclick = e => { const t = e.target.closest('[data-tab]')?.dataset.tab; if (t) open(t === S.tab && !S.arg ? '' : t); }; $('#shut').onclick = () => open('');
+  if (!S.remote && innerWidth > 760 || !S.tracks.length) open('library');
+  if (!S.remote) opened().catch(() => { });
+  if (!native && 'mediaSession' in navigator) for (const [k, fn] of [['play', () => engine.play()], ['pause', () => engine.pause()], ['stop', () => act('stop')], ['nexttrack', () => act('next')], ['previoustrack', () => act('prev')], ['seekto', d => act('seek', d.seekTime)], ['seekforward', () => act('skip', 10)], ['seekbackward', () => act('skip', -10)]]) try { navigator.mediaSession.setActionHandler(k, fn); } catch { }
+  addEventListener('keydown', e => {
+    if (e.target.closest('input,select,dialog,#menu') || e.ctrlKey || e.metaKey || e.altKey) return; const onButton = e.target.closest('button,[role=button]');
+    const k = {ArrowRight: ['skip', 5], ArrowLeft: ['skip', -5], n: ['next'], p: ['prev'], s: ['shuffle'], r: ['repeat'], m: ['mute']}[e.key]; if (e.key === ' ' && !onButton) act('play'); else if (e.key === 'ArrowUp' && !S.tab) act('volume', Math.min(1, S.volume + .05)); else if (e.key === 'ArrowDown' && !S.tab) act('volume', Math.max(0, S.volume - .05)); else if (e.key === '/' ) { open('library'); $('#body input')?.focus(); } else if (videoPart?.key(e)) { } else if (e.key === 'Escape' && S.tab) open(S.arg ? S.tab : ''); else if (k) act(...k); else return; e.preventDefault();
+  });
+  $('#stage').addEventListener('wheel', e => { if (!native) act('volume', Math.max(0, Math.min(1, S.volume - Math.sign(e.deltaY) * .04))); }, {passive: true});
+  addEventListener('europa', e => { const d = e.detail; if (d.kind === 'kept') { S.kept.add(d.id); $$(`.song-row[data-id="${d.id}"]`).forEach(r => { if (!$('.kept', r)) r.querySelector('time').insertAdjacentHTML('beforebegin', '<span class="kept">●</span>'); }); if (!d.left) toast('Copied to this phone.'); } else if (d.kind === 'keepfailed') toast(d.text); else if (d.kind === 'back') open(S.arg ? S.tab : ''); else if (d.kind === 'shown' && Date.now() - began > 5000) load().then(() => refresh('library', 'lists')).catch(() => { }); });
+  document.addEventListener('visibilitychange', () => { if (document.hidden && !native) keep(); }); addEventListener('pagehide', () => { if (!native && !S.remote) navigator.sendBeacon?.('api/settings', JSON.stringify({...Object.fromEntries(REMEMBER.map(k => [k, S[k]])), at: engine.time})); else keep(); });
+  setInterval(() => engine.playing && keep(), 20000);
+  try { drawMoon = await europa($('#moon')); } catch (e) { console.error(e); }
+  requestAnimationFrame(frame); classic(); if (!S.remote) friendTools().then(p => p.load()).catch(() => { }); window.ready = true;
+}
+start().catch(e => { document.body.classList.remove('loading'); console.error(e); oops(e); });

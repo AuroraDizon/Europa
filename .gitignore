@@ -1,0 +1,10 @@
+*.exe
+*.apk
+/dist/
+update.key
+key.jks
+key.pass
+android/gen/
+android/obj/
+android/out/
+android/assets/

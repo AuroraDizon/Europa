@@ -1,0 +1,4 @@
+Fonts in Europa, both under the SIL Open Font License 1.1 (OFL.txt), from https://fontsource.org
+
+- Marcellus: Copyright (c) 2012, Brian J. Bonislawsky DBA Astigmatic (AOETI), with Reserved Font Names "Marcellus"
+- Inter: Copyright 2020 The Inter Project Authors
