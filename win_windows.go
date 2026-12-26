@@ -9,7 +9,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"time"
 	"unsafe"
@@ -493,16 +492,13 @@ func readLink(file string) (l link, ok bool) {
 	return l, true
 }
 
-// newer compares versions like 1.10.0 and 1.9.2.
-func newer(a, b string) bool {
-	x, y := strings.Split(a, "."), strings.Split(b, ".")
-	for i := range min(len(x), len(y)) {
-		if len(x[i]) != len(y[i]) {
-			return len(x[i]) > len(y[i])
-		}
-		if x[i] != y[i] {
-			return x[i] > y[i]
-		}
+// restart starts the new version, and waits until it runs.
+func restart(ok string, args []string) error {
+	exe, err := ownPath()
+	if err != nil {
+		return err
 	}
-	return len(x) > len(y)
+	return takeOver(exe, ok, append(args, "-updated", ok), 60*time.Second)
 }
+
+func accountName() string { return os.Getenv("USERNAME") }

@@ -7,6 +7,7 @@ A music player shaped like Jupiter's icy moon, and a server for your own music. 
 - **CDs:** copy a CD to FLAC, WAV or MP3 with names and cover filled in, and burn music CDs that play in any CD player.
 - **Music videos:** save YouTube links with their pictures, sort them into playlists and watch them in YouTube's own player inside Europa. The videos stay on YouTube.
 - **Podcasts and audiobooks:** add a podcast by its name or address. Both remember where you stopped, with speed control and skip buttons.
+- **Radio:** stations from all over the world by name or kind of music, or by their address.
 - **Friends:** profiles with pictures and banners, shared playlists, and listening or watching together. No company in between.
 - **Small player:** on Windows, a little Europa stays on top of other windows while something plays.
 - **Looks:** the real Europa turns in the middle, with the controls wrapped round it. Change its colors and the sky, or use classic Winamp skins (`.wsz`).
@@ -50,6 +51,12 @@ The two computers need a way to each other. In one home that's there already. Ot
 
 Press the two rings next to a friend to listen or watch **together**. Everyone can press play, pause and next. Videos come from YouTube for each of you; songs come from the one who plays them, only while they're on. Rooms work in the window on a computer; phones show friends and profiles.
 
+**Share** on a playlist's page sends it to one friend, or puts it on your profile for all of them.
+
+## Updates
+
+Europa looks for a new version on GitHub, checks that it's signed by Solless, and puts it in place when you close Europa. Without a window it waits until nobody has listened for a while. The Android app gets its updates through your computer, and Android asks before it installs one. *Update by itself* in Settings switches this off.
+
 ## Running Europa as a server
 
 On a Linux computer without a screen:
@@ -79,14 +86,14 @@ In Settings, get a free key from Last.fm (any name, callback address empty), cop
 
 ## What goes over the internet
 
-Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) to find its names (and the cover from the Cover Art Archive), what you play to Last.fm if you connect it, what YouTube's player needs when you add or watch a video, a podcast's name to Apple's podcast list when you search for one, and to your friends what your profile shows.
+Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) to find its names (and the cover from the Cover Art Archive), what you play to Last.fm if you connect it, what YouTube's player needs when you add or watch a video, a podcast's name to Apple's podcast list and a station's to [Radio Browser](https://www.radio-browser.info) when you search for one, a look at GitHub for new versions, and to your friends what your profile shows.
 
 ## Building from source
 
 Go 1.27 or newer. In PowerShell set `$env:GOOS` and so on instead of writing them in front.
 
 ```sh
-python tools/winres.py europa.ico 0.3.0
+python tools/winres.py europa.ico 0.4.0
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o dist/Europa.exe .
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/europa-arm64 .
@@ -94,5 +101,7 @@ go test .
 ```
 
 Android: see the top of `android/build.sh`. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
+
+For a release: `go run ./tools/signrelease -key update.key -version 0.4.0 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
 
 MIT license. By Solless. Pictures and fonts: [web/CREDITS.txt](web/CREDITS.txt), [web/fonts/LICENSES.txt](web/fonts/LICENSES.txt).

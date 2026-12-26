@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/md5"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"image"
@@ -354,6 +358,17 @@ func TestFriends(t *testing.T) {
 	if s := send(c.friends.seal(other, talk{At: time.Now().UnixMilli(), Name: "Theo"})); s != 403 {
 		t.Error("a stranger got in", s)
 	}
+	// a playlist for one friend only
+	q, _ := a.lists.save(Playlist{Name: "For Theo", Tracks: []string{l.Tracks[0].ID}})
+	ca.do("POST", "friends/share?kind=music&on=1&list="+q.ID+"&id="+bID, nil, nil)
+	cb.do("GET", "friends/page?id="+aID, nil, &seen)
+	if len(seen.Lists) != 2 || !seen.Lists[1].To || len(a.friends.mine("another").Lists) != 1 {
+		t.Errorf("%+v", seen.Lists)
+	}
+	a.friends.Me.Name = ""
+	if n := a.friends.name(); n == "" || n == "Someone" {
+		t.Error("no name", n)
+	}
 	cb.do("POST", "friends/remove?id="+aID, nil, nil)
 	time.Sleep(100 * time.Millisecond)
 	if len(a.friends.Friends) != 0 || len(b.friends.Friends) != 0 {
@@ -445,6 +460,120 @@ func TestPodcasts(t *testing.T) {
 		if bookFolder.MatchString(p) != want {
 			t.Error(p)
 		}
+	}
+}
+
+func TestUpdates(t *testing.T) {
+	a, c, _ := start(t)
+	pub, priv, _ := ed25519.GenerateKey(nil)
+	old, oldKey := releasesAPI, updatePublic
+	defer func() { releasesAPI, updatePublic = old, oldKey }()
+	updatePublic = base64.StdEncoding.EncodeToString(pub)
+	exe, apk := bytes.Repeat([]byte("new"), 9000), []byte("the app")
+	sum := func(b []byte) string { h := sha256.Sum256(b); return hex.EncodeToString(h[:]) }
+	version, spoil := "99.0.0", ""
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		list, _ := json.Marshal(map[string]any{"app": "europa", "version": version, "files": map[string]string{ownAsset: sum(exe), "Europa.apk": sum(apk)}})
+		switch filepath.Base(r.URL.Path) {
+		case "latest":
+			as := []map[string]string{}
+			for _, n := range []string{ownAsset, "Europa.apk", updateList, updateList + ".sig"} {
+				as = append(as, map[string]string{"name": n, "browser_download_url": srv.URL + "/" + n})
+			}
+			json.NewEncoder(w).Encode(map[string]any{"tag_name": "v" + version, "assets": as})
+		case updateList:
+			if spoil == "list" {
+				list = bytes.Replace(list, []byte("europa"), []byte("europb"), 1)
+			}
+			w.Write(list)
+		case updateList + ".sig":
+			io.WriteString(w, base64.StdEncoding.EncodeToString(ed25519.Sign(priv, list)))
+		case ownAsset:
+			if spoil == "exe" {
+				w.Write([]byte("something else"))
+				return
+			}
+			w.Write(exe)
+		case "Europa.apk":
+			w.Write(apk)
+		}
+	}))
+	defer srv.Close()
+	releasesAPI = srv.URL
+	spoil = "list"
+	if err := a.updates.look(); err == nil {
+		t.Fatal("took a changed list")
+	}
+	spoil = ""
+	if err := a.updates.look(); err != nil || !a.updates.state().Newer || !a.updates.state().App {
+		t.Fatal(err, a.updates.state())
+	}
+	to := filepath.Join(t.TempDir(), "x.new")
+	spoil = "exe"
+	if err := a.updates.download(ownAsset, to, func(int) {}); err == nil {
+		t.Error("took a wrong program")
+	}
+	if _, err := os.Stat(to); err == nil {
+		t.Error("left it there")
+	}
+	spoil = ""
+	if err := a.updates.download(ownAsset, to, func(int) {}); err != nil {
+		t.Error(err)
+	}
+	var b []byte
+	if s := c.do("GET", "update/app", nil, &b); s != 200 || !bytes.Equal(b, apk) {
+		t.Error("app", s)
+	}
+	version = "0.0.1"
+	if err := a.updates.look(); err != nil || a.updates.state().Newer {
+		t.Error("an older one isn't newer", err)
+	}
+	for _, x := range [][3]string{{"0.10.0", "0.9.9", "y"}, {"0.4.0", "0.4.0", ""}, {"1.0.0", "0.99.99", "y"}, {"0.3.9", "0.4.0", ""}} {
+		if newer(x[0], x[1]) != (x[2] == "y") {
+			t.Error(x)
+		}
+	}
+}
+
+func TestRadio(t *testing.T) {
+	a, c, _ := start(t)
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/x.pls":
+			w.Header().Set("Content-Type", "audio/x-scpls")
+			fmt.Fprintf(w, "[playlist]\nFile1=%s/live\nTitle1=Ice\n", srv.URL)
+		case "/live":
+			w.Header().Set("Content-Type", "audio/mpeg")
+			w.Header().Set("Icy-Name", "Radio Europa")
+			if r.Header.Get("Icy-Metadata") == "" {
+				io.WriteString(w, "aaaa")
+				return
+			}
+			w.Header().Set("Icy-Metaint", "10")
+			io.WriteString(w, "0123456789"+"\x02StreamTitle='Wren - Don't Melt';"+"abcdefghij"+"\x00"+"klm")
+		case "/page":
+			io.WriteString(w, "<html>https://x.y/</html>")
+		}
+	}))
+	defer srv.Close()
+	var s station
+	if n := c.do("POST", "radio/add", map[string]string{"url": srv.URL + "/x.pls"}, &s); n != 200 || s.Name != "Radio Europa" || s.URL != srv.URL+"/live" {
+		t.Fatal(n, s)
+	}
+	for _, u := range []string{srv.URL + "/page", "", "file:///c:/x"} {
+		if n := c.do("POST", "radio/add", map[string]string{"url": u}, nil); n != 400 {
+			t.Error("took", u, n)
+		}
+	}
+	var b []byte
+	c.do("GET", "audio?id="+s.ID, nil, &b)
+	if string(b) != "0123456789abcdefghijklm" || a.radio.now[s.ID] != "Wren - Don't Melt" {
+		t.Errorf("%q %q", b, a.radio.now[s.ID])
+	}
+	if len(openRadio(a).stations) != 1 {
+		t.Error("not kept")
 	}
 }
 

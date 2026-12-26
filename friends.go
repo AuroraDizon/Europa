@@ -81,6 +81,7 @@ type sharedList struct {
 	Kind  string `json:"kind"` // music or video
 	Name  string `json:"name"`
 	Items []item `json:"items"`
+	To    bool   `json:"to,omitempty"` // for this friend in particular
 }
 
 type page struct { // a whole profile
@@ -258,10 +259,14 @@ func (f *Friends) name() string {
 	if f.Me.Name != "" {
 		return f.Me.Name
 	}
-	return "Someone"
+	if n := clip(accountName(), 40); n != "" {
+		return n
+	}
+	return "A friend"
 }
 
-func (f *Friends) mine() page {
+// mine is our profile as one friend sees it: playlists can be for everyone, or for one of them.
+func (f *Friends) mine(to string) page {
 	f.mu.Lock()
 	p := page{profile: f.Me, Songs: []item{}, Videos: []item{}, Lists: []sharedList{}}
 	shared := map[string]bool{}
@@ -298,8 +303,8 @@ func (f *Friends) mine() page {
 		}
 	}
 	for _, l := range f.app.lists.all() {
-		if shared["music:"+l.ID] {
-			s := sharedList{l.ID, "music", l.Name, []item{}}
+		if one := shared["music:"+l.ID+":"+to]; shared["music:"+l.ID] || one {
+			s := sharedList{l.ID, "music", l.Name, []item{}, one}
 			for _, id := range l.Tracks {
 				if t, ok := f.app.lib.get(id); ok {
 					s.Items = append(s.Items, item{Title: t.Title, By: t.by(), Len: t.Length})
@@ -309,8 +314,8 @@ func (f *Friends) mine() page {
 		}
 	}
 	for _, l := range lists {
-		if shared["video:"+l.ID] {
-			s := sharedList{l.ID, "video", l.Name, []item{}}
+		if one := shared["video:"+l.ID+":"+to]; shared["video:"+l.ID] || one {
+			s := sharedList{l.ID, "video", l.Name, []item{}, one}
 			for _, id := range l.Tracks {
 				if i := slices.IndexFunc(all, func(x video) bool { return x.ID == id }); i >= 0 {
 					s.Items = append(s.Items, item{ID: id, Title: all[i].Title, By: all[i].By})
@@ -329,8 +334,8 @@ func (t Track) by() string {
 	return t.AlbumArtist
 }
 
-func (f *Friends) base() talk {
-	b, _ := json.Marshal(f.mine())
+func (f *Friends) base(to string) talk {
+	b, _ := json.Marshal(f.mine(to))
 	h := sha256.Sum256(b)
 	t := talk{At: time.Now().UnixMilli(), Name: f.name(), URLs: f.urls(), Rev: hex.EncodeToString(h[:6])}
 	f.mu.Lock()
@@ -434,7 +439,7 @@ func (f *Friends) reach(id string, t talk) (talk, error) {
 func (f *Friends) listen(id string, l *line) {
 	pause := time.Second
 	for {
-		t := f.base()
+		t := f.base(id)
 		t.Wait = true
 		if _, err := f.reach(id, t); err == nil {
 			pause = 100 * time.Millisecond
@@ -513,7 +518,7 @@ func clip(s string, n int) string {
 // say passes something on: straight away if we can reach them, or else when they ask.
 func (f *Friends) say(id, kind string, data json.RawMessage) {
 	s := said{Kind: kind, Data: data, at: time.Now()}
-	t := f.base()
+	t := f.base(id)
 	t.Say = []said{s}
 	if _, err := f.reach(id, t); err == nil {
 		return
@@ -604,7 +609,7 @@ func (f *Friends) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	a := f.base()
+	a := f.base(id)
 	if t.Wait {
 		f.mu.Lock()
 		for _, x := range l.out {
@@ -617,7 +622,7 @@ func (f *Friends) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	switch t.Want {
 	case "page":
-		a.Give, _ = json.Marshal(f.mine())
+		a.Give, _ = json.Marshal(f.mine(id))
 	case "avatar", "banner":
 		a.Give, _ = os.ReadFile(f.picture(t.Want))
 	}
@@ -639,7 +644,7 @@ func (f *Friends) fetch(id, what, version string) []byte {
 		return have
 	}
 	kept := filepath.Join(f.app.dir, "friends", id+"-"+what)
-	t := f.base()
+	t := f.base(id)
 	t.Want = what
 	if got, err := f.reach(id, t); err == nil && len(got.Give) > 0 {
 		if os.MkdirAll(filepath.Dir(kept), 0o700) == nil {
@@ -859,7 +864,7 @@ func (f *Friends) accept(s string) (string, error) {
 		if !knock(u) {
 			continue
 		}
-		t := f.base()
+		t := f.base(id)
 		t.Code = v.Code
 		got, err := f.post(key, u, t)
 		if err != nil {
@@ -924,11 +929,11 @@ func (f *Friends) api(w http.ResponseWriter, r *http.Request, what string, windo
 			}
 			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 		})
-		m := f.mine()
+		m := f.mine("")
 		f.mu.Lock()
 		m.Address = f.Me.Address
 		f.mu.Unlock()
-		reply(w, 200, map[string]any{"id": f.myID(), "me": m, "friends": rows, "shared": shared, "sharing": f.app.share.state().On})
+		reply(w, 200, map[string]any{"id": f.myID(), "me": m, "account": f.name(), "friends": rows, "shared": shared, "sharing": f.app.share.state().On})
 	case "GET friends/page":
 		b := f.fetch(id, "page", "")
 		var p page
@@ -988,7 +993,7 @@ func (f *Friends) windowAPI(w http.ResponseWriter, r *http.Request, what string)
 		}
 		reply(w, 200, map[string]string{"name": name})
 	case "POST friends/remove":
-		t := f.base()
+		t := f.base(id)
 		t.Leave = true
 		f.reach(id, t) // if they can't be told now, their Europa isn't let in any more
 		f.drop(id)
@@ -1020,6 +1025,9 @@ func (f *Friends) windowAPI(w http.ResponseWriter, r *http.Request, what string)
 		done(w, f.setPicture(q.Get("what"), r.Body))
 	case "POST friends/share":
 		k := q.Get("kind") + ":" + q.Get("list")
+		if id != "" {
+			k += ":" + id
+		}
 		f.mu.Lock()
 		if q.Get("on") == "1" {
 			f.Shared[k] = true

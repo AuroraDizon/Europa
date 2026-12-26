@@ -19,6 +19,7 @@ export const ICONS = {
   video: '<rect class="line" x="-10" y="-7.5" width="20" height="15" rx="3"/><path d="M-2.6-3.6 4 0-2.6 3.6z"/>', out: '<path class="line" d="M-1-7H-6A2 2 0 0 0-8-5V6A2 2 0 0 0-6 8H5A2 2 0 0 0 7 6V1M3-8H8V-3M8-8-1 1"/>',
   friends: '<circle class="line" cx="-3" cy="-4" r="3.8"/><path class="line" d="M-10 8.5c0-4.2 3-6.3 7-6.3s7 2.1 7 6.3M4-7.5a3.8 3.8 0 0 1 0 7M7 3c2 .9 3 2.7 3 5.5"/>', together: '<circle class="line" cx="-4" r="5.5"/><circle class="line" cx="4" r="5.5"/>',
   cast: '<rect class="line" x="-3.2" y="-10" width="6.4" height="11.5" rx="3.2"/><path class="line" d="M-7-2.5a7 7 0 0 0 14 0M0 4.8V9.5M-3.5 9.5h7"/>', back15: '<path class="line" d="M-7.5-6.5A9.5 9.5 0 1 1-9.5.5M-8.5-10.5l.6 4.4 4.4-.6"/><text x="0" y="3.6" font-size="9.5" font-weight="600" stroke="none">15</text>', skip30: '<path class="line" d="M7.5-6.5A9.5 9.5 0 1 0 9.5.5M8.5-10.5l-.6 4.4-4.4-.6"/><text x="0" y="3.6" font-size="9.5" font-weight="600" stroke="none">30</text>',
+  radio: '<circle cx="0" cy="-2" r="2.1"/><path class="line" d="M0 .5V9.5M-4.4 2.4a6.2 6.2 0 0 1 0-8.8M4.4-6.4a6.2 6.2 0 0 1 0 8.8M-7.4 5.2a10.3 10.3 0 0 1 0-14.4M7.4-9.2a10.3 10.3 0 0 1 0 14.4"/>',
   phone: '<rect class="line" x="-5.5" y="-10" width="11" height="20" rx="2.2"/><path class="line" d="M-1.5 7h3"/>',
   eq: '<path class="line" d="M-7-9V9M0-9V9M7-9V9"/><path d="M-9.5 1.5h5v3.5h-5zM-2.5-5h5v3.5h-5zM4.5 3h5v3.5h-5z"/>',
   look: '<circle class="line" r="3.3"/><path class="line" d="M0-9.8v2.5M0 7.3v2.5M-9.8 0h2.5M7.3 0h2.5M-6.9-6.9l1.7 1.7M5.2 5.2l1.7 1.7M-6.9 6.9l1.7-1.7M5.2-5.2l1.7-1.7"/>',
@@ -63,7 +64,7 @@ export function dial(svg, act) {
   show(0);
   return {
     song(t, who) { fit($('title'), t); fit($('artist'), who); }, face,
-    time(now, l) { len = l; $('seek').setAttribute('aria-valuemax', Math.round(l)); $('seek').setAttribute('aria-valuenow', Math.round(now)); $('seek').setAttribute('aria-valuetext', clock(now) + ' of ' + clock(l)); if (held !== null) return; show(l ? now / l : 0); $('now').textContent = clock(now); $('end').textContent = clock(l); },
+    time(now, l, live) { len = l; $('seek').setAttribute('aria-valuemax', Math.round(l)); $('seek').setAttribute('aria-valuenow', Math.round(now)); $('seek').setAttribute('aria-valuetext', clock(now) + ' of ' + clock(l)); if (held !== null) return; show(l ? now / l : 0); $('now').textContent = clock(now); $('end').textContent = live ? 'Live' : clock(l); },
     volume(v, mute) { volume = v; const a = 17 - 36 * v; $('volrun').setAttribute('d', v > .005 ? arc(17, a, 272, true) : ''); const [x, y] = at(a, 272); $('volknob').setAttribute('cx', x); $('volknob').setAttribute('cy', y); $('volhit').setAttribute('aria-valuenow', Math.round(v * 100)); face('mute', mute || !v ? 'mute' : 'loud', mute ? 'Sound on' : 'Mute'); svg.classList.toggle('muted', mute); },
   };
 }

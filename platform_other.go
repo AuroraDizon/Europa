@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 )
 
 const onWindows = false
@@ -126,3 +127,19 @@ func writeMP3(w io.Writer, a audio) error {
 }
 
 func popOut(*App, popState) {}
+
+// restart becomes the new version, keeping its place with whatever started it (such as systemd).
+func restart(ok string, args []string) error {
+	exe, err := ownPath()
+	if err != nil {
+		return err
+	}
+	if err := swapFiles(exe); err != nil {
+		return err
+	}
+	err = syscall.Exec(exe, append([]string{exe}, append(args, "-updated", ok)...), os.Environ())
+	os.Rename(exe+".old", exe)
+	return err
+}
+
+func accountName() string { return os.Getenv("USER") }

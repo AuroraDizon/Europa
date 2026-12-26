@@ -46,6 +46,8 @@ func (a *App) popPicture(s popState) image.Image {
 	} else if s.Song != "" {
 		if b, _ = a.lib.cover(s.Song, true); strings.HasPrefix(s.Song, "p_") {
 			b = a.pods.cover(s.Song)
+		} else if strings.HasPrefix(s.Song, "r_") {
+			b = a.radio.cover(s.Song)
 		}
 	}
 	if m, _, err := image.Decode(bytes.NewReader(b)); err == nil && len(b) > 0 {

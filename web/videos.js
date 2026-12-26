@@ -16,14 +16,14 @@ function paint() {
   const b = body, e = U.esc, y = b.scrollTop, typed = $('#v-link', b)?.value || '', typing = document.activeElement?.id === 'v-link', p = lists.find(l => l.id === inside); if (inside && !p) inside = '';
   b.innerHTML = `<form class="row" id="v-add" style="flex-wrap:nowrap"><input type="text" id="v-link" inputmode="url" placeholder="Paste a YouTube link" aria-label="YouTube link" autocomplete="off" spellcheck="false"><button class="btn main">Add</button></form>
   <div class="row" style="margin-top:8px"><button class="btn" data-a="browse">${U.icon('out', 17)}Find videos on YouTube</button>${U.native ? '' : `<button class="btn" data-a="import">${U.icon('lists', 17)}Import a playlist</button>`}</div>
-  ${p ? `<div class="row" style="margin-top:12px"><button class="btn" data-a="back">${U.icon('back', 17)}Playlists</button></div><div class="head" style="margin-top:14px"><div class="grow"><h2>${e(p.name)}</h2><small style="color:var(--soft)">${U.many(p.tracks.length, 'video')}</small><div class="row gap"><button class="btn main" data-a="play">${U.icon('play', 15)}Play</button><button class="btn" data-a="mix">${U.icon('shuffle', 17)}Shuffle</button><button class="icon" data-a="more" aria-label="More">${U.icon('more')}</button></div></div></div>`
+  ${p ? `<div class="row" style="margin-top:12px"><button class="btn" data-a="back">${U.icon('back', 17)}Playlists</button></div><div class="head" style="margin-top:14px"><div class="grow"><h2>${e(p.name)}</h2><small style="color:var(--soft)">${U.many(p.tracks.length, 'video')}</small><div class="row gap"><button class="btn main" data-a="play" data-vl="${p.id}">${U.icon('play', 15)}Play</button><button class="btn" data-a="mix">${U.icon('shuffle', 17)}Shuffle</button>${S.remote ? '' : '<button class="btn" data-a="give">Share</button>'}<button class="icon" data-a="more" aria-label="More">${U.icon('more')}</button></div></div></div>`
     : `<div class="seg" role="group" aria-label="Show">${[['recent', 'Recently watched'], ['all', 'All'], ['lists', 'Playlists']].map(([k, n]) => `<button data-v="${k}" class="${view === k ? 'on' : ''}">${n}</button>`).join('')}</div>`}<div id="v-list"></div>`;
   const i = $('#v-link', b); i.value = typed; if (typing) i.focus();
   $('#v-add', b).onsubmit = U.guard(async ev => { ev.preventDefault(); if (!i.value.trim()) return; if (playlistIn(i.value) && !/[?&]v=|youtu\.be\//.test(i.value)) { const u = i.value; i.value = ''; return bring(u, $('#v-add button', b)); } const k = $('#v-add button', b); k.disabled = true; try { const v = await U.post('videos/add', {url: i.value, list: inside}); i.value = ''; if (!inside) view = 'all'; await load(); paint(); U.toast(`“${v.t}” is added.`); } finally { k.disabled = false; } });
   b.onclick = U.guard(async ev => {
     const t = ev.target.closest('[data-a],[data-v]'); if (!t || t.closest('.v-row')) return; const a = t.dataset.a;
     if (t.dataset.v) { view = t.dataset.v; paint(); } if (a === 'back') { inside = ''; view = 'lists'; paint(); } if (a === 'browse') go(''); if (a === 'import') { const u = await U.ask('Import a playlist', 'Open the playlist on YouTube, copy its link and paste it here. It has to be public or unlisted.', {value: '', yes: 'Import'}); if (u) await bring(u, t); }
-    if (a === 'play' && p.tracks.length) play(p.tracks[0], p.tracks); if (a === 'mix' && p.tracks.length) { const l = [...p.tracks]; for (let i = l.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [l[i], l[j]] = [l[j], l[i]]; } play(l[0], l); }
+    if (a === 'give') U.give('video', p, t); if (a === 'play' && p.tracks.length) { if (now && lineOf === p.id && !U.native) { state === 1 || state === 3 ? say('pauseVideo') : say('playVideo'); } else { play(p.tracks[0], p.tracks); lineOf = p.id; heads(); } } if (a === 'mix' && p.tracks.length) { const l = [...p.tracks]; for (let i = l.length - 1; i > 0; i--) { const j = Math.random() * (i + 1) | 0; [l[i], l[j]] = [l[j], l[i]]; } play(l[0], l); lineOf = p.id; heads(); }
     if (a === 'more') U.menu({type: 'click', currentTarget: t}, listMenu(p)); if (a === 'new') await make();
   });
   const o = $('#v-list', b);
@@ -36,12 +36,12 @@ function paint() {
     if (!l.length) o.append(Object.assign(U.make(`<h2>${p ? 'Empty so far' : view === 'recent' ? 'Nothing watched yet' : 'No videos yet'}</h2><p>${p ? 'Paste a link above to add a video here.' : view === 'recent' && all.length ? 'Videos you watch show up here, the newest first.' : 'Find a video on YouTube, copy its link and paste it above.'}</p>`), {className: 'empty'}));
     l.forEach((v, k) => {
       const r = row(v.t, [v.by, view === 'recent' && !p ? U.ago(v.seen) : ''].filter(Boolean).join(' · '), v.id, v, !!p); r.dataset.id = v.id; r.classList.toggle('on', now?.id === v.id);
-      r.onclick = ev => { if (ev.target.closest('.grip')) return; if (ev.target.closest('.more')) U.menu({type: 'click', currentTarget: $('.more', r)}, videoMenu(v, p)); else play(v.id, p ? ids : [v.id]); }; r.oncontextmenu = ev => { ev.preventDefault(); U.menu(ev, videoMenu(v, p)); };
+      r.onclick = ev => { if (ev.target.closest('.grip')) return; if (ev.target.closest('.more')) U.menu({type: 'click', currentTarget: $('.more', r)}, videoMenu(v, p)); else { play(v.id, p ? ids : [v.id]); lineOf = p?.id || ''; heads(); } }; r.oncontextmenu = ev => { ev.preventDefault(); U.menu(ev, videoMenu(v, p)); };
       if (p) { drag(r, k, p); r.addEventListener('keydown', ev => { const to = k + (ev.key === 'ArrowUp' ? -1 : ev.key === 'ArrowDown' ? 1 : 0); if (ev.altKey && to !== k && to >= 0 && to < l.length) { ev.preventDefault(); moveTo(p, k, to).then(() => body.querySelectorAll('.v-row')[to]?.focus()); } }); }
       o.append(r);
     });
   }
-  b.scrollTop = y;
+  heads(); b.scrollTop = y;
 }
 function row(name, sub, pic, v, grip) {
   const r = document.createElement('div'), part = v?.len && v.pos ? Math.min(1, v.pos / v.len) : 0; r.className = 'v-row'; r.tabIndex = 0; r.setAttribute('role', 'button');
@@ -78,14 +78,16 @@ async function make(ids = []) { const n = await U.ask('New playlist', '', {value
 const videoMenu = (v, p) => [['Play', () => play(v.id, p ? p.tracks : [v.id])], ['Add to a playlist…', () => choose(v)], ['Watch on YouTube', () => go(v.id)], ['Copy the link', async () => { await navigator.clipboard.writeText(link(v.id)); U.toast('The link is copied.'); }], null,
   ...(p ? [['Remove from this playlist', async () => { p.tracks = p.tracks.filter(x => x !== v.id); await U.post('videos/list', p); await load(); paint(); }]] : []), ['Delete from Europa…', async () => { if (await U.ask(`Delete “${v.t}”?`, 'It goes from your list and playlists. It stays on YouTube.', {yes: 'Delete'})) { if (now?.id === v.id) close(); await U.post('videos/remove?id=' + v.id); await load(); paint(); } }]];
 function choose(v) { setTimeout(() => U.menu({type: 'contextmenu', clientX: innerWidth / 2, clientY: innerHeight / 3}, [['New playlist…', () => make([v.id])], ...(lists.length ? [null] : []), ...lists.map(l => [l.name, async () => { if (l.tracks.includes(v.id)) return U.toast(`It’s already in “${l.name}”.`); await U.post('videos/list', {...l, tracks: [...l.tracks, v.id]}); await load(); paint(); U.toast(`Added to “${l.name}”.`); }])])); }
-const listMenu = l => [...(S.remote ? [] : [[U.shared(l.id) ? 'Stop sharing with friends' : 'Share with friends', () => U.share(l.id, l.name)]]), ...(l.from && !U.native ? [['Look for new videos on YouTube', () => bring('?list=' + l.from)]] : []), ['Rename…', async () => { const n = await U.ask('Rename', '', {value: l.name, yes: 'Rename'}); if (n) { await U.post('videos/list', {...l, name: n}); await load(); paint(); } }], ['Delete…', async () => { if (await U.ask(`Delete “${l.name}”?`, 'The videos stay in your list.', {yes: 'Delete'})) { await U.post('videos/unlist?id=' + l.id); inside = ''; await load(); paint(); } }]];
+const listMenu = l => [...(S.remote ? [] : [['Share with friends…', () => U.give('video', l)]]), ...(l.from && !U.native ? [['Look for new videos on YouTube', () => bring('?list=' + l.from)]] : []), ['Rename…', async () => { const n = await U.ask('Rename', '', {value: l.name, yes: 'Rename'}); if (n) { await U.post('videos/list', {...l, name: n}); await load(); paint(); } }], ['Delete…', async () => { if (await U.ask(`Delete “${l.name}”?`, 'The videos stay in your list.', {yes: 'Delete'})) { await U.post('videos/unlist?id=' + l.id); inside = ''; await load(); paint(); } }]];
 
 function go(id) { if (id && now?.id === id) pause(); if (U.native) location.href = id ? link(id) : 'https://www.youtube.com/'; else if (S.remote) window.open(id ? link(id) : 'https://www.youtube.com/', '_blank', 'noopener'); else U.post('videos/open?id=' + id).catch(e => U.toast(e.message)); }
 
 // ---- watching
 
 const say = (func, args = []) => frame?.contentWindow?.postMessage(JSON.stringify({event: 'command', func, args, id: 1, channel: 'widget'}), '*');
-const extra = new Map(); let quiet = 0;
+const extra = new Map(); let quiet = 0, lineOf = '';
+/** The big button of a playlist that's on pauses it. */
+export function heads() { const x = document.querySelector('#body [data-vl]'); if (!x) return; const on = !!now && lineOf === x.dataset.vl && (state === 1 || state === 3); if (x.dataset.on !== String(on)) { x.dataset.on = on; x.innerHTML = `${U.icon(on ? 'pause' : 'play', 15)}${on ? 'Pause' : 'Play'}`; } }
 /** Plays a video that needn't be in the list: from a friend's profile. */
 export function watch(v) { extra.set(v.id, v); play(v.id, [v.id]); }
 /** Follows a friend's video. */
@@ -112,7 +114,7 @@ addEventListener('message', e => {
   if (d.event === 'onReady' || d.event === 'initialDelivery') ready = true;
   if (d.event === 'onError' && !refused) { refused = true; const why = document.createElement('div'); why.className = 'refused'; why.innerHTML = `<div><h2>${d.info === 100 ? 'This video is gone' : 'This one only plays on YouTube'}</h2><p>${d.info === 100 ? 'It was removed, or made private.' : 'Its owner doesn’t allow it in other apps.'}</p><button class="btn main" data-s="out">Watch on YouTube</button></div>`; $('#screen .film').append(why); }
   const i = d.info || {}; if (typeof i.duration === 'number' && i.duration) len = i.duration; if (typeof i.currentTime === 'number') { const jump = Math.abs(i.currentTime - at) > 3 && state === 1 && ready; at = i.currentTime; if (jump) { U.told(); if (Date.now() > quiet) U.steer('seek', at); } }
-  if (typeof i.playerState === 'number' && i.playerState !== state) { const was = state; state = i.playerState; ready = true; U.told(); if ((state === 1 || state === 2) && (was === 1 || was === 2) && Date.now() > quiet) U.steer(state === 1 ? 'play' : 'pause', 0, at); if (state === 1) U.pauseMusic(); if (state === 2) note(); if (state === 0) { at = 0; note(); if (U.guest()) { } else if (S.repeat === 'one') { say('seekTo', [0, true]); say('playVideo'); } else step(1, true); } }
+  if (typeof i.playerState === 'number' && i.playerState !== state) { const was = state; state = i.playerState; ready = true; heads(); U.told(); if ((state === 1 || state === 2) && (was === 1 || was === 2) && Date.now() > quiet) U.steer(state === 1 ? 'play' : 'pause', 0, at); if (state === 1) U.pauseMusic(); if (state === 2) note(); if (state === 0) { at = 0; note(); if (U.guest()) { } else if (S.repeat === 'one') { say('seekTo', [0, true]); say('playVideo'); } else step(1, true); } }
   if (Date.now() - saved > 20000 && state === 1) note();
 });
 function note() { if (!now || !ready) return; saved = Date.now(); Object.assign(now, {pos: at, len}); U.post('videos/seen', {id: now.id, pos: at, len}).catch(() => { }); }
@@ -122,7 +124,7 @@ export const showing = () => now && {title: now.t, who: now.by || '', video: now
 export function act(what) { if (!now) return; if (what === 'play') { state === 1 ? say('pauseVideo') : say('playVideo'); } else step(what === 'next' ? 1 : -1); }
 /** Stops the picture, because music starts. */
 export function pause() { if (frame && state === 1) { say('pauseVideo'); note(); } }
-export function close() { if (!now) return; note(); setTimeout(() => U.told()); clearInterval(hello); frame = null; now = null; line = []; const o = $('#screen'); o.innerHTML = ''; o.hidden = true; $('#face').style.visibility = ''; document.querySelectorAll('.v-row.on').forEach(r => r.classList.remove('on')); }
+export function close() { if (!now) return; setTimeout(heads); note(); setTimeout(() => U.told()); clearInterval(hello); frame = null; now = null; line = []; const o = $('#screen'); o.innerHTML = ''; o.hidden = true; $('#face').style.visibility = ''; document.querySelectorAll('.v-row.on').forEach(r => r.classList.remove('on')); }
 /** Keys, while a video is on. */
 export function key(e) { if (!now) return false; if (e.key === 'Escape' && !S.tab) { close(); return true; } return false; }
 addEventListener('pagehide', () => { if (now && ready) navigator.sendBeacon('api/videos/seen', JSON.stringify({id: now.id, pos: at, len})); });

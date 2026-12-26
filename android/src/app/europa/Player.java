@@ -95,6 +95,7 @@ final class Player {
         try { MediaPlayer m = next = make(id(k)); nextAt = k; m.setOnPreparedListener(x -> { if (x == next && now != null) try { nextReady = true; now.setNextMediaPlayer(x); } catch (RuntimeException e) { dropNext(); } }); m.prepareAsync(); } catch (IOException | RuntimeException e) { dropNext(); }
     }
     private void over() {
+        if (live()) { load(0); return; }
         far();
         if (next != null && nextReady && nextAt == after()) { MediaPlayer old = now; now = next; i = nextAt; next = null; nextReady = false; nextAt = -1; ready = true; from = 0; stop(old); fresh(); begun(); MediaPlayer m = now; m.setOnSeekCompleteListener(x -> { if (x == now) tell(); }); keep(); tell(); return; }
         int k = after(); if (k >= 0) { i = k; load(0); return; }
@@ -103,12 +104,14 @@ final class Player {
 
     private void take() { audio.requestAudioFocus(focus); wifi.acquire(); session.setActive(true); c.startForegroundService(new Intent(c, Playing.class)); }
     void play() { if (song() == null) return; wanted = true; resume = false; failed = 0; if (now == null) { load(from); return; } take(); if (ready) { now.start(); pace(); begun(); } tell(); }
-    void pause() { far(); from = pos(); wanted = false; if (now != null && ready) try { if (now.isPlaying()) now.pause(); } catch (IllegalStateException ignored) { } wifi.release(); keep(); tell(); }
+    private boolean live() { return id(i).startsWith("r_"); }
+    void pause() { if (live()) { wanted = false; dropNext(); stop(now); now = null; ready = false; from = 0; wifi.release(); keep(); tell(); return; } // a station goes on without us
+        far(); from = pos(); wanted = false; if (now != null && ready) try { if (now.isPlaying()) now.pause(); } catch (IllegalStateException ignored) { } wifi.release(); keep(); tell(); }
     void toggle() { if (wanted) pause(); else play(); }
     void skip(int by) { int k = i + by; if (k >= queue.length() || k < 0) { if (repeat.equals("off")) { seek(0); if (by > 0) pause(); return; } k = k < 0 ? queue.length() - 1 : 0; } go(k); }
-    void back() { if (pos() > 4000) seek(0); else skip(-1); }
+    void back() { if (pos() > 4000 && !live()) seek(0); else skip(-1); }
     void go(int k) { if (k < 0 || k >= queue.length()) return; far(); i = k; wanted = true; failed = 0; load(0); }
-    void seek(int p) { from = p; if (now != null && ready) try { now.seekTo(p, MediaPlayer.SEEK_CLOSEST); } catch (IllegalStateException ignored) { } tell(); }
+    void seek(int p) { if (live()) return; from = p; if (now != null && ready) try { now.seekTo(p, MediaPlayer.SEEK_CLOSEST); } catch (IllegalStateException ignored) { } tell(); }
     void repeat(String m) { repeat = m; dropNext(); keep(); }
     void eq(boolean on, JSONArray g) {
         eqOn = on; gains = g; try { if (eq == null) { if (!on) return; eq = new Equalizer(0, sound); } short[] r = eq.getBandLevelRange(); int[] hz = {60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000};
@@ -135,7 +138,7 @@ final class Player {
     void speed(float v) { speed = v; pace(); }
     private void pace() { JSONObject s = song(); float v = s != null && s.optBoolean("r") ? speed : 1; if (now != null && ready && wanted) try { if (now.getPlaybackParams().getSpeed() != v) now.setPlaybackParams(now.getPlaybackParams().setSpeed(v)); } catch (RuntimeException ignored) { } }
     private void report(String id, long at) {
-        JSONObject song = song(); if (song != null && song.optBoolean("r")) return;
+        JSONObject song = song(); if (song != null && song.optBoolean("r") || id.startsWith("r_")) return;
         if (at == 0) { net.execute(() -> Net.api(c, "POST", "api/heard", "[{\"id\":\"" + id + "\",\"now\":true}]")); return; }
         try { JSONArray a = new JSONArray(Net.prefs(c).getString("heard", "[]")); a.put(new JSONObject().put("id", id).put("at", at)); Net.prefs(c).edit().putString("heard", a.toString()).apply(); } catch (JSONException ignored) { } send();
     }

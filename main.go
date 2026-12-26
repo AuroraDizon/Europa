@@ -9,13 +9,14 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"syscall"
 	"time"
 )
 
-const appVersion = "0.3.0"
+const appVersion = "0.4.0"
 
 const firstPort = 47961 // the window's; other computers use sharePort
 
@@ -37,6 +38,7 @@ func main() {
 	pair := flag.Bool("pair", false, "print a code to connect a phone or another computer, then stop")
 	port := flag.Int("port", 0, "port for phones and other computers (47960 unless you choose another)")
 	pretend := flag.String("pretend-cd", "", "use a folder of songs as if it were a CD drive (for testing)")
+	updated := flag.String("updated", "", "written once this version runs (used by updates)")
 	flag.Var(&music, "music", "add this music folder (can be given more than once)")
 	flag.Parse()
 	ownDir := *dir != ""
@@ -68,6 +70,9 @@ func main() {
 	}
 
 	sesFile := filepath.Join(*dir, "session.json")
+	if *updated != "" {
+		os.Remove(sesFile) // the version before this one has just stopped
+	}
 	ask := asked{Files: files, Music: music, Pair: *pair, Window: !*noWindow && !*server && !*pair}
 	if ans, ok := handOver(sesFile, ask); ok {
 		if ans.Error != "" {
@@ -107,7 +112,8 @@ func main() {
 	b, _ := json.Marshal(session{a.port, a.token})
 	os.WriteFile(sesFile, b, 0o600)
 	defer os.Remove(sesFile)
-	go (&http.Server{Handler: a, ReadHeaderTimeout: 10 * time.Second}).Serve(ln)
+	web := &http.Server{Handler: a, ReadHeaderTimeout: 10 * time.Second}
+	go web.Serve(ln)
 	if *port != 0 || *server {
 		if err := a.share.set(true, *port); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -117,6 +123,7 @@ func main() {
 	}
 	a.open(files)
 	go a.lib.watch()
+	go a.updates.watch()
 
 	switch {
 	case *noWindow:
@@ -131,19 +138,62 @@ func main() {
 		}
 	}
 	watchWindow(a)
+	if *updated != "" {
+		os.WriteFile(*updated, []byte(appVersion), 0o600)
+	}
+	if exe, err := ownPath(); err == nil {
+		os.Remove(exe + ".old")
+	}
+	again := func() { // the new version takes over
+		windowed := a.hasWindow()
+		a.tell("bye", nil)
+		time.Sleep(1500 * time.Millisecond)
+		close(a.quit)
+		web.Close()
+		a.share.stop()
+		os.Remove(sesFile)
+		args := []string{}
+		if ownDir {
+			args = append(args, "-data", *dir)
+		}
+		if !windowed {
+			args = append(args, "--server")
+		}
+		if *noWindow {
+			args = append(args, "-no-window")
+		}
+		if err := restart(filepath.Join(*dir, "update-ok"), args); err != nil {
+			v := a.updates.state().Version
+			os.WriteFile(filepath.Join(*dir, "update-failed"), []byte(v), 0o600) // it isn't tried again
+			if exe, e := ownPath(); e == nil {
+				exec.Command(exe, args...).Start()
+			}
+			showError("Europa " + v + " couldn't start (" + err.Error() + "), so the version you had is back.")
+		}
+	}
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	for !a.idle() {
 		select {
 		case <-stop:
 			a.disc.cancel()
+			a.updates.settle()
+			return
+		case <-a.updates.now:
+			again()
 			return
 		case <-a.quit:
 			time.Sleep(300 * time.Millisecond) // the window gets its answer
+			a.updates.settle()
 			return
 		case <-time.After(time.Second):
+			if a.updates.quietNow() {
+				again()
+				return
+			}
 		}
 	}
+	a.updates.settle()
 }
 
 func printCode(ans answer) {

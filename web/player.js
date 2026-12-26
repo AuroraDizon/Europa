@@ -4,6 +4,8 @@
 export const native = window.EuropaAndroid || null;
 export const BANDS = [60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000];
 
+const live = id => /^r_/.test(id || '');
+
 export class WebEngine {
   constructor(tell) {
     this.tell = tell; this.list = []; this.i = -1; this.mode = 'off'; this.vol = .8; this.gains = Array(10).fill(0); this.eqOn = false; this.pre = 0; this.bal = 0; this.bad = 0;
@@ -37,7 +39,7 @@ export class WebEngine {
   set(list, i, play, from = 0) { this.list = list; this.i = i; this.start(play, from); }
   relist(list, i) { this.list = list; this.i = i; this.two.removeAttribute('src'); this.next_ = null; }
   start(play, from = 0) {
-    const id = this.list[this.i]; if (!id) { this.stop(); return; } from ||= this.resume?.(id) || 0;
+    const id = this.list[this.i]; if (!id) { this.stop(); return; } if (live(id) && !play) { this.one.pause(); this.one.removeAttribute('src'); this.tell('song'); this.tell('state'); return; } from ||= this.resume?.(id) || 0;
     if (this.next_ === id && this.two.getAttribute('src')) [this.one, this.two] = [this.two, this.one]; else this.one.src = this.url(id);
     this.two.pause(); this.two.removeAttribute('src'); this.next_ = null;
     try { this.one.currentTime = from; } catch { }
@@ -52,14 +54,15 @@ export class WebEngine {
     if (this.i + 1 < this.list.length) return this.i + 2;
     return this.mode === 'all' && this.list.length ? 1 : 0;
   }
-  over() { const n = this.after(); if (!n) { this.one.currentTime = 0; this.tell('end'); this.tell('state'); return; } this.i = n - 1; this.start(true); }
+  over() { if (live(this.list[this.i])) { setTimeout(() => live(this.list[this.i]) && !this.playing && this.start(true), 1500); return; } const n = this.after(); if (!n) { this.one.currentTime = 0; this.tell('end'); this.tell('state'); return; } this.i = n - 1; this.start(true); }
   broken() {
     this.tell('broken', this.list[this.i]); if (++this.bad >= Math.min(5, this.list.length) || this.mode === 'one') { this.tell('state'); return; }
-    const n = this.after(); if (n) { this.i = n - 1; this.start(true); }
+    if (live(this.list[this.i])) { this.tell('state'); return; } const n = this.after(); if (n) { this.i = n - 1; this.start(true); }
   }
-  play() { this.sound(); this.one.play().catch(e => { if (e.name === 'NotAllowedError') this.tell('state'); }); }
-  pause() { this.one.pause(); }
-  stop() { this.one.pause(); if (this.one.getAttribute('src')) try { this.one.currentTime = 0; } catch { } this.tell('state'); }
+  play() { this.sound(); if (live(this.list[this.i]) && !this.one.getAttribute('src')) return this.start(true); this.one.play().catch(e => { if (e.name === 'NotAllowedError') this.tell('state'); }); }
+  pause() { this.one.pause(); if (live(this.list[this.i])) this.drop(); } // a station goes on without us, so coming back means tuning in again
+  drop() { this.one.removeAttribute('src'); this.one.load(); this.tell('state'); }
+  stop() { this.one.pause(); if (live(this.list[this.i])) return this.drop(); if (this.one.getAttribute('src')) try { this.one.currentTime = 0; } catch { } this.tell('state'); }
   go(i) { this.i = i; this.start(true); }
   seek(t) { if (isFinite(t)) this.one.currentTime = t; this.tell('state'); }
   repeat(m) { this.mode = m; this.next_ = null; }

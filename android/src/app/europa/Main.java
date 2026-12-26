@@ -52,6 +52,24 @@ public final class Main extends Activity {
         try { return new WebResourceResponse(t, "utf-8", 200, "OK", Collections.emptyMap(), getAssets().open("web/" + p)); } catch (IOException x) { return none(); }
     }
 
+    /** Gets the new app from the computer, which has checked it, and hands it to Android. Android itself makes sure it's from the same maker. */
+    private volatile int installing = -1; // which install Android may answer about; anything else isn't listened to
+    private void install() {
+        java.net.HttpURLConnection h = null; android.content.pm.PackageInstaller.Session s = null;
+        try {
+            h = Net.open(Net.url(this) + "/api/update/app", Net.key(this), "GET"); h.setReadTimeout(300000); if (h.getResponseCode() != 200) throw new IOException();
+            android.content.pm.PackageInstaller p = getPackageManager().getPackageInstaller(); android.content.pm.PackageInstaller.SessionParams q = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL); q.setAppPackageName(getPackageName());
+            int id = p.createSession(q); s = p.openSession(id); long want = h.getContentLengthLong(), got; try (OutputStream o = s.openWrite("Europa.apk", 0, want)) { got = Net.copy(h.getInputStream(), o); s.fsync(o); } if (want >= 0 && got != want) throw new IOException();
+            android.app.PendingIntent done = android.app.PendingIntent.getActivity(this, 9, new Intent(this, Main.class).setAction("app.europa.UPDATED"), android.app.PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0)); installing = id; s.commit(done.getIntentSender());
+        } catch (IOException | RuntimeException e) { if (s != null) s.abandon(); failed("The new app couldn’t be downloaded. Try again in a moment."); } finally { if (h != null) h.disconnect(); }
+    }
+    private void failed(String why) { try { event(new JSONObject().put("kind", "updatefailed").put("text", why)); } catch (JSONException ignored) { } }
+    @SuppressWarnings("deprecation") @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i); if (!"app.europa.UPDATED".equals(i.getAction()) || installing < 0 || i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_SESSION_ID, -2) != installing) return; int st = i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999);
+        if (st == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) { Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT); if (ask != null) try { startActivity(ask); } catch (RuntimeException ignored) { } } // Android asks whether it may
+        else if (st != android.content.pm.PackageInstaller.STATUS_SUCCESS && st != -999) failed("Android didn’t install the new app.");
+    }
+
     void event(JSONObject o) { run("window.europaEvent&&europaEvent(" + safe(o.toString()) + ")"); }
     private void run(String js) { runOnUiThread(() -> { if (!isDestroyed()) web.evaluateJavascript(js, null); }); }
     private static String safe(String json) { return json.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029"); }
@@ -74,6 +92,7 @@ public final class Main extends Activity {
         @JavascriptInterface public String connection() { try { return new JSONObject().put("url", Net.url(Main.this)).toString(); } catch (JSONException e) { return "{}"; } }
         @JavascriptInterface public void forget() { Net.prefs(Main.this).edit().remove("url").remove("key").commit(); }
         @JavascriptInterface public void leave() { forget(); ui(() -> { player.forget(); Kept.clear(Main.this); web.reload(); }); }
+        @JavascriptInterface public void update() { net.execute(Main.this::install); }
         @JavascriptInterface public String version() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; } }
         @JavascriptInterface public void depth(int n) { depth = n; }
 

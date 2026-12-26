@@ -40,6 +40,8 @@ type App struct {
 	videos       *Videos
 	friends      *Friends
 	pods         *Podcasts
+	radio        *Radio
+	updates      *Updates
 	quit         chan struct{}
 
 	mu      sync.Mutex
@@ -65,6 +67,8 @@ func newApp(dir, profile string) *App {
 	a.disc = &Disc{app: a}
 	a.heard = openHeard(a)
 	a.videos = openVideos(a)
+	a.updates = openUpdates(a)
+	a.radio = openRadio(a)
 	a.pods = openPodcasts(a)
 	a.friends = openFriends(a)
 	return a
@@ -227,6 +231,11 @@ func (a *App) commonAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		w.Header().Set("Content-Type", "application/json")
 		w.Write(b)
 	case "GET audio":
+		a.updates.used()
+		if strings.HasPrefix(q.Get("id"), "r_") {
+			a.radio.audio(w, r, q.Get("id"))
+			return true
+		}
 		if strings.HasPrefix(q.Get("id"), "p_") {
 			a.pods.audio(w, r, q.Get("id"))
 			return true
@@ -259,6 +268,8 @@ func (a *App) commonAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		b, kind := a.lib.cover(q.Get("id"), q.Get("s") == "small")
 		if strings.HasPrefix(q.Get("id"), "p_") {
 			b, kind = a.pods.cover(q.Get("id")), "image/jpeg"
+		} else if strings.HasPrefix(q.Get("id"), "r_") {
+			b, kind = a.radio.cover(q.Get("id")), "image/jpeg"
 		}
 		if b == nil {
 			w.WriteHeader(404)
@@ -309,7 +320,7 @@ func (a *App) commonAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		w.Header().Set("Content-Type", "application/zip")
 		w.Write(b)
 	default:
-		return a.heard.api(w, r, what, false) || a.videos.api(w, r, what, false) || a.friends.api(w, r, what, false) || a.pods.api(w, r, what)
+		return a.heard.api(w, r, what, false) || a.videos.api(w, r, what, false) || a.friends.api(w, r, what, false) || a.pods.api(w, r, what) || a.radio.api(w, r, what) || a.updates.api(w, r, what, false)
 	}
 	return true
 }
@@ -431,7 +442,7 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		a.share.remove(q.Get("id"))
 		reply(w, 200, a.share.state())
 	default:
-		return a.disc.api(w, r, what) || a.popAPI(w, r, what) || strings.HasPrefix(what, "friends") && a.friends.api(w, r, what, true) || what == "videos/open" && a.videos.api(w, r, what, true) || a.heard.api(w, r, what, true)
+		return a.disc.api(w, r, what) || strings.HasPrefix(what, "update") && a.updates.api(w, r, what, true) || a.popAPI(w, r, what) || strings.HasPrefix(what, "friends") && a.friends.api(w, r, what, true) || what == "videos/open" && a.videos.api(w, r, what, true) || a.heard.api(w, r, what, true)
 	}
 	return true
 }
@@ -470,6 +481,11 @@ func (a *App) live(w http.ResponseWriter, r *http.Request) {
 			fl.Flush()
 			return
 		case e := <-c:
+			if e.name == "bye" { // an update is taking over
+				fmt.Fprint(w, "event: bye\ndata: {}\n\n")
+				fl.Flush()
+				return
+			}
 			b, _ := json.Marshal(e.data)
 			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", e.name, b)
 			fl.Flush()

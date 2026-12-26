@@ -20,7 +20,7 @@ function row(id, who) { const t = S.by.get(id), on = S.queue[S.i] === id; return
 
 function paint() {
   const b = body, y = b.scrollTop; b.onchange = null;
-  b.innerHTML = `<form class="row" style="flex-wrap:nowrap"><input type="text" id="p-add" placeholder="Address of a podcast, or its name" aria-label="Address of a podcast, or its name" autocomplete="off" spellcheck="false"><button class="btn main">Add</button></form>
+  b.innerHTML = `${U.top()}<form class="row" style="flex-wrap:nowrap"><input type="text" id="p-add" placeholder="Address of a podcast, or its name" aria-label="Address of a podcast, or its name" autocomplete="off" spellcheck="false"><button class="btn main">Add</button></form>
   ${found ? `<div class="row gap"><h2 class="grow" style="margin:0">Found</h2><button class="btn" data-a="close">Close</button></div>${found.map((f, i) => `<div class="line-item"><div class="grow">${e(f.t)}<small>${e(f.by)}</small></div><button class="btn" data-f="${i}">Add</button></div>`).join('') || '<p>Nothing by that name. Try its address (RSS feed) instead.</p>'}`
     : d.shows.length ? `<h2>My podcasts</h2><div class="grid">${d.shows.map(s => `<button data-s="${s.id}">${pic(s.id)}<b>${e(s.t)}</b><small>${e(s.problem ? 'Can’t be reached now' : s.last ? 'New ' + U.ago(s.last) : U.many(s.count, 'episode'))}</small></button>`).join('')}</div><h2>Newest episodes</h2>${d.fresh.map(x => row(x.id, true)).join('')}`
     : `<div class="empty"><h2>No podcasts yet</h2><p>Type a podcast’s name to find it, or paste its address (its RSS feed, or its page at Apple Podcasts).</p></div>`}`;
@@ -29,7 +29,7 @@ function paint() {
     try { if (/^\S+\.\S+$/.test(s) || /^(https?|feed|podcast|pcast):/i.test(s)) await add(s); else { found = await U.api('podcasts/search?q=' + encodeURIComponent(s)); paint(); } } finally { if (k.isConnected) { k.disabled = false; k.textContent = 'Add'; } }
   });
   b.onclick = U.guard(async ev => {
-    const s = ev.target.closest('[data-s]')?.dataset.s, f = ev.target.closest('[data-f]'); if (ev.target.closest('[data-a=close]')) { found = null; return paint(); }
+    if (U.topped(ev)) return; const s = ev.target.closest('[data-s]')?.dataset.s, f = ev.target.closest('[data-f]'); if (ev.target.closest('[data-a=close]')) { found = null; return paint(); }
     if (f) { f.disabled = true; f.textContent = 'Adding…'; try { await add(found[f.dataset.f].url); } catch (x) { f.disabled = false; f.textContent = 'Add'; throw x; } } else if (s) open(s, true); else clicked(ev, d.fresh.map(x => x.id));
   }); keys(b); b.scrollTop = y;
 }

@@ -98,6 +98,16 @@ func (s *Share) set(on bool, port int) error {
 	return save(s.app.dir, "sharing", s.kept)
 }
 
+// stop frees the port for the next version; sharing itself stays on.
+func (s *Share) stop() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.srv != nil {
+		s.srv.Close()
+		s.srv = nil
+	}
+}
+
 func (s *Share) listen() error {
 	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", fmt.Sprintf(":%d", s.Port))
 	if err != nil {
