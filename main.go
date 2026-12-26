@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -116,7 +117,11 @@ func main() {
 	}
 	b, _ := json.Marshal(session{a.port, a.token})
 	os.WriteFile(sesFile, b, 0o600)
-	defer os.Remove(sesFile)
+	defer func() { // after an update it's the new version's already
+		if now, err := os.ReadFile(sesFile); err == nil && bytes.Equal(now, b) {
+			os.Remove(sesFile)
+		}
+	}()
 	web := &http.Server{Handler: a, ReadHeaderTimeout: 10 * time.Second}
 	go web.Serve(ln)
 	if *port != 0 || *server {
@@ -193,6 +198,9 @@ func main() {
 			a.updates.settle()
 			return
 		case <-time.After(time.Second):
+			if _, err := os.Stat(sesFile); os.IsNotExist(err) { // versions up to 1.1.1 took it away after an update
+				os.WriteFile(sesFile, b, 0o600)
+			}
 			if a.updates.quietNow() {
 				again()
 				return
