@@ -414,8 +414,8 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 			}
 			dir = d
 		}
-		if i, err := os.Stat(dir); err != nil || !i.IsDir() {
-			fail(w, 400, "There's no such folder.")
+		if _, err := os.ReadDir(dir); err != nil {
+			fail(w, 400, whyNot(err))
 			return true
 		}
 		a.lib.addFolders([]string{dir})
