@@ -69,6 +69,9 @@ func main() {
 		if p, err := filepath.Abs(f); err == nil {
 			music[i] = p
 		}
+		if s, err := os.Stat(music[i]); err != nil || !s.IsDir() {
+			fmt.Fprintf(os.Stderr, "Europa can't find the folder %s. Capital letters matter on Linux.\n", music[i])
+		}
 	}
 
 	sesFile := filepath.Join(*dir, "session.json")

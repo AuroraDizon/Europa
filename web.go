@@ -15,6 +15,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -358,8 +359,8 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 			p = json.RawMessage("{}")
 		}
 		var far any
-		if c := a.far.now(); c.URL != "" {
-			far = map[string]any{"url": c.URL, "name": c.Name, "full": c.Full}
+		if c := a.far.known(); c.URL != "" {
+			far = map[string]any{"url": c.URL, "name": c.Name, "full": c.Full, "off": c.Off}
 		}
 		reply(w, 200, map[string]any{"settings": a.far.settings(p), "far": far, "version": appVersion, "windows": onWindows, "autostart": autostart(), "canAutostart": onWindows, "browsers": append([]browser{}, browsers()...)})
 	case "POST settings":
@@ -451,6 +452,14 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		if ok {
 			showInFolder(t.Path)
 		}
+		done(w, nil)
+	case "POST report": // opens the form on GitHub, filled in; nothing is sent until it's sent there
+		var ask struct{ Title, Body string }
+		if err := read(r, &ask); err != nil {
+			done(w, err)
+			return true
+		}
+		openWeb("https://github.com/" + project + "/issues/new?title=" + url.QueryEscape(clip(ask.Title, 80)) + "&body=" + url.QueryEscape(clip(ask.Body, 1200)))
 		done(w, nil)
 	case "POST autostart":
 		done(w, setAutostart(q.Get("on") == "1"))

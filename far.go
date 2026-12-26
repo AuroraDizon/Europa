@@ -27,6 +27,7 @@ type connection struct {
 	Key  string `json:"key"`
 	Full bool   `json:"full"` // it may also change things there
 	Name string `json:"name"`
+	Off  bool   `json:"off,omitempty"` // this computer's own music is shown, and the key kept for later
 }
 
 type Far struct {
@@ -42,7 +43,26 @@ func openFar(a *App) *Far {
 		DialContext: (&net.Dialer{Timeout: 6 * time.Second}).DialContext, ResponseHeaderTimeout: 2 * time.Minute, IdleConnTimeout: time.Minute, MaxIdleConnsPerHost: 8}}
 }
 
-func (f *Far) now() connection { f.mu.Lock(); defer f.mu.Unlock(); return f.connection }
+// now is the Europa whose music is shown; empty when that's this one.
+func (f *Far) now() connection {
+	if c := f.known(); !c.Off {
+		return c
+	}
+	return connection{}
+}
+
+func (f *Far) known() connection { f.mu.Lock(); defer f.mu.Unlock(); return f.connection }
+
+func (f *Far) become(c connection) error {
+	if err := save(f.app.dir, "connection", c); err != nil {
+		return errors.New("Europa couldn't save the connection. " + err.Error())
+	}
+	f.mu.Lock()
+	f.connection = c
+	f.mu.Unlock()
+	f.begin()
+	return nil
+}
 
 // begin listens for what changes there.
 func (f *Far) begin() {
@@ -52,7 +72,7 @@ func (f *Far) begin() {
 		f.cut()
 		f.cut = nil
 	}
-	if f.URL != "" && f.Full {
+	if f.URL != "" && f.Full && !f.Off {
 		ctx, cut := context.WithCancel(context.Background())
 		f.cut = cut
 		go f.listen(ctx, f.connection)
@@ -62,7 +82,7 @@ func (f *Far) begin() {
 const farOwn = "l_" // starts the names of this computer's own songs while another Europa's are shown
 
 // What stays with this program while it's connected.
-var ownThings = map[string]bool{"GET settings": true, "POST settings": true, "GET live": true, "GET opened": true, "POST popout": true, "POST autostart": true, "POST quit": true,
+var ownThings = map[string]bool{"GET settings": true, "POST settings": true, "GET live": true, "GET opened": true, "POST popout": true, "POST autostart": true, "POST quit": true, "POST report": true,
 	"POST videos/open": true, "POST lastfm/page": true, "GET skins": true, "GET skin": true, "POST skins/add": true, "POST skins/delete": true, "GET update": true, "POST update/look": true, "POST update/now": true}
 
 // What the window is told by this program itself; the rest is about this computer's music, which isn't shown.
@@ -79,15 +99,27 @@ func (f *Far) api(w http.ResponseWriter, r *http.Request, what string) bool {
 	case "POST far/connect":
 		var ask struct{ URL, Code string }
 		err := read(r, &ask)
-		if err == nil && f.app.disc.working() {
-			err = errors.New("A CD is being copied or burned. Wait for it first.")
+		if err == nil {
+			err = f.free()
 		}
 		if err == nil {
 			err = f.connect(ask.URL, ask.Code)
 		}
 		done(w, err)
 		return true
-	case "POST far/leave":
+	case "POST far/leave", "POST far/back":
+		c := f.known()
+		err := f.free()
+		if c.URL == "" {
+			err = errors.New("Connect to the other Europa first, in Settings.")
+		}
+		if err == nil {
+			c.Off = what == "far/leave"
+			err = f.become(c)
+		}
+		done(w, err)
+		return true
+	case "POST far/forget":
 		f.mu.Lock()
 		f.connection = connection{}
 		f.mu.Unlock()
@@ -118,6 +150,13 @@ func (f *Far) api(w http.ResponseWriter, r *http.Request, what string) bool {
 	}
 	f.pass(w, r, c, what)
 	return true
+}
+
+func (f *Far) free() error {
+	if f.app.disc.working() {
+		return errors.New("A CD is being copied or burned. Wait for it first.")
+	}
+	return nil
 }
 
 func farAddress(s string) (string, error) {
@@ -173,16 +212,11 @@ func (f *Far) connect(address, code string) error {
 	if v.Key == "" {
 		return errors.New(v.Error)
 	}
-	c := connection{at, v.Key, v.Full, clip(v.Name, 60)}
-	if err := save(f.app.dir, "connection", c); err != nil {
-		return errors.New("Europa couldn't save the connection. " + err.Error())
+	c := connection{URL: at, Key: v.Key, Full: v.Full, Name: clip(v.Name, 60)}
+	if c.URL != f.known().URL {
+		os.Remove(filepath.Join(f.app.dir, "settings-far.json"))
 	}
-	os.Remove(filepath.Join(f.app.dir, "settings-far.json"))
-	f.mu.Lock()
-	f.connection = c
-	f.mu.Unlock()
-	f.begin()
-	return nil
+	return f.become(c)
 }
 
 // Only these come through from the other Europa; everything else in an answer is this program's own.

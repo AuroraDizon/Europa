@@ -27,6 +27,7 @@ func TestAnotherEuropa(t *testing.T) {
 		Far      *struct {
 			URL  string
 			Full bool
+			Off  bool
 		}
 	}
 	ac.do("POST", "settings", map[string]any{"volume": .5, "queue": []string{"own"}, "i": 0}, nil)
@@ -231,8 +232,20 @@ func TestAnotherEuropa(t *testing.T) {
 	}
 	v = cfg{}
 	ac.do("GET", "settings", nil, &v)
-	if v.Far != nil || fmt.Sprint(v.Settings["queue"]) != "[own]" || v.Settings["volume"] != .7 {
+	if !v.Far.Off || fmt.Sprint(v.Settings["queue"]) != "[own]" || v.Settings["volume"] != .7 {
 		t.Errorf("%+v", v)
+	}
+	// back, without a new code, and to the same place
+	ac.do("POST", "far/back", nil, nil)
+	v = cfg{}
+	ac.do("GET", "settings", nil, &v)
+	if v.Far.Off || fmt.Sprint(v.Settings["queue"]) != "[far]" {
+		t.Errorf("%+v", v)
+	}
+	ac.do("POST", "far/leave", nil, nil)
+	ac.do("POST", "far/forget", nil, nil)
+	if s := ac.do("POST", "far/back", nil, nil); s != 400 {
+		t.Error("back to nowhere", s)
 	}
 	if _, err := os.Stat(filepath.Join(a.dir, "connection.json")); err == nil {
 		t.Error("the key stayed")
@@ -248,5 +261,37 @@ func TestFarAddress(t *testing.T) {
 		if got, _ := farAddress(in); got != want {
 			t.Errorf("%q: %q", in, got)
 		}
+	}
+}
+
+// A first scan shows and saves its songs along the way.
+func TestScanShowsParts(t *testing.T) {
+	tick, part := scanTick, partEvery
+	scanTick, partEvery = time.Millisecond, 0
+	defer func() { scanTick, partEvery = tick, part }()
+	dir, music := t.TempDir(), t.TempDir()
+	const all = 3000
+	for i := range all {
+		os.WriteFile(filepath.Join(music, fmt.Sprintf("%04d Song.mp3", i)), []byte("nothing"), 0o600)
+	}
+	most, parts := 0, 0
+	var l *Library
+	l = openLibrary(dir, func(name string, data any) {
+		if m, _ := data.(map[string]any); m["more"] == true {
+			parts++
+			if n := len(load[libraryFile](dir, "library").Tracks); n > 0 && n < all {
+				most = n
+			}
+		}
+	})
+	l.addFolders([]string{music})
+	l.scan()
+	if parts == 0 || most == 0 || len(l.tracks) != all {
+		t.Error(parts, most, len(l.tracks))
+	}
+	parts = 0
+	l.scan()
+	if parts != 0 {
+		t.Error("nothing was new")
 	}
 }

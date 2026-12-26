@@ -14,6 +14,7 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -218,6 +219,8 @@ func (l *Library) watch() {
 	}
 }
 
+var scanTick, partEvery = time.Second, 3 * time.Second // how often a scan tells how far it is, and shows its first songs
+
 // scan looks through the folders. Files that haven't changed aren't read again. When a folder can't be
 // reached (a drive that's unplugged), its songs stay in the library.
 func (l *Library) scan() {
@@ -241,14 +244,16 @@ func (l *Library) scan() {
 	seen, failed := map[string]bool{}, []string{}
 	next := map[string]*Track{}
 	var nextMu sync.Mutex
+	fresh := 0 // files that had to be read
 	var wg sync.WaitGroup
 	for range min(8, max(2, runtime.NumCPU()/2)) {
 		wg.Go(func() {
 			for j := range jobs {
 				id := trackID(j.path)
-				t := old[id]
+				t, read := old[id], false
 				if t == nil || t.Mod != j.info.ModTime().Unix() || t.Size != j.info.Size() || t.Loose {
 					was := t
+					read = true
 					t = readTrack(j.path, j.info)
 					l.mu.Lock()
 					l.edits[id].onto(t)
@@ -259,14 +264,48 @@ func (l *Library) scan() {
 				}
 				nextMu.Lock()
 				next[id] = t
-				n := len(next)
-				nextMu.Unlock()
-				if n%200 == 0 {
-					l.tell("scan", map[string]any{"busy": true, "found": n})
+				if read {
+					fresh++
 				}
+				nextMu.Unlock()
 			}
 		})
 	}
+	// A large collection on a slow drive takes a while the first time. What's there already is shown and saved
+	// along the way, so that it can be played, and isn't read again when Europa is closed in the middle.
+	scanned, told := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(told)
+		shown, wait, last := 0, partEvery, time.Now()
+		for {
+			select {
+			case <-scanned:
+				return
+			case <-time.After(scanTick):
+			}
+			nextMu.Lock()
+			n, f := len(next), fresh
+			var part map[string]*Track
+			if f > shown && time.Since(last) >= wait {
+				part = maps.Clone(next)
+			}
+			nextMu.Unlock()
+			if part != nil {
+				l.mu.Lock()
+				for id, t := range l.tracks {
+					if part[id] == nil {
+						part[id] = t
+					}
+				}
+				l.tracks = part
+				l.sortBooks()
+				l.keep() // if it can't be saved, the end of the scan says so
+				l.mu.Unlock()
+				shown, last, wait = f, time.Now(), min(wait*2, 16*partEvery)
+			}
+			l.tell("scan", map[string]any{"busy": true, "found": n, "more": part != nil})
+		}
+	}()
 	for _, d := range dirs {
 		if _, err := os.ReadDir(d); err != nil {
 			failed = append(failed, d)
@@ -297,6 +336,8 @@ func (l *Library) scan() {
 	}
 	close(jobs)
 	wg.Wait()
+	close(scanned)
+	<-told
 
 	l.mu.Lock()
 	for id, t := range l.tracks {

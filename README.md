@@ -114,7 +114,7 @@ On Windows, turn on *Start with Windows* in Settings. Other computers can open t
 
 ### Europa on one computer, the music on another
 
-With Europa installed on both, the window on one can play the music of the other: choose **Connect to another Europa** in Settings, and type the address and a code. The library, playlists, videos, podcasts, radio and friends then come from there; the window's looks, the small player and the updates stay your own. No shared folders are needed. *Use this computer's music* in Settings goes back.
+With Europa installed on both, the window on one can play the music of the other: choose **Connect to another Europa** in Settings, and type the address and a code. The library, playlists, videos, podcasts, radio and friends then come from there; the window's looks, the small player and the updates stay your own. No shared folders are needed. *Use this computer's music* in Settings switches to your own songs, and one press goes back again.
 
 Make the code with `--pair-computer`, or on a computer with a window under **Phone** › *Make a code for a computer*. That computer may then also add folders, edit songs, use your friends list, set up Last.fm and connect other devices, so make one only for a computer of your own. With an ordinary code it can play everything and make playlists. CDs work with a computer's own music only.
 
