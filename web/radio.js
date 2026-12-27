@@ -12,7 +12,7 @@ export async function draw(b) { body = b; found = null; b.innerHTML = '<p>One mo
 export const line = s => S.queue[S.i] === s.id && S.onAir[s.id] || s.a || '';
 export function said(id) { const x = document.querySelector(`.ep[data-id="${id}"] small`), s = all.find(s => s.id === id); if (x && s) x.textContent = line(s); }
 
-const KINDS = ['jazz', 'classical', 'ambient', 'rock', 'news', 'scanner'].map(k => `<button class="btn" data-k="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
+const KINDS = ['jazz', 'classical', 'ambient', 'rock', 'news'].map(k => `<button class="btn" data-k="${k}">${k[0].toUpperCase() + k.slice(1)}</button>`).join('');
 export const searching = () => !!found;
 /** One step back: from what was found to the stations. */
 export function back() { if (!found) return false; found = null; paint(); return true; }
