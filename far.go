@@ -76,6 +76,9 @@ func (f *Far) begin() {
 		ctx, cut := context.WithCancel(context.Background())
 		f.cut = cut
 		go f.listen(ctx, f.connection)
+		if f.app.friends != nil {
+			go f.app.friends.leaveCopy(ctx)
+		}
 	}
 }
 
@@ -120,6 +123,9 @@ func (f *Far) api(w http.ResponseWriter, r *http.Request, what string) bool {
 		done(w, err)
 		return true
 	case "POST far/forget":
+		if f.now().Full { // our friends list doesn't stay behind
+			f.call("POST", "friends/mirror", mirror{}, nil)
+		}
 		f.mu.Lock()
 		f.connection = connection{}
 		f.mu.Unlock()

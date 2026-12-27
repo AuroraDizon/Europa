@@ -199,7 +199,8 @@ func plain(code string) string {
 // What Europa on another computer may do besides what phones can, when its code was made for that.
 var fullThings = map[string]bool{"GET live": true, "GET folders": true, "POST folders/add": true, "POST folders/remove": true, "POST playlists/import": true, "GET edit": true, "POST edit": true,
 	"GET share": true, "POST share": true, "POST share/code": true, "GET share/qr": true, "POST share/remove": true,
-	"GET lastfm": true, "POST lastfm/connect": true, "POST lastfm/finish": true, "POST lastfm/leave": true}
+	"GET lastfm": true, "POST lastfm/connect": true, "POST lastfm/finish": true, "POST lastfm/leave": true,
+	"POST friends/mirror": true, "POST friends/mirror/pic": true}
 
 type farKey struct{}
 
@@ -326,7 +327,7 @@ func (s *Share) serve(w http.ResponseWriter, r *http.Request) {
 			s.app.live(w, r, s.app.lines)
 			return
 		}
-		if s.app.windowAPI(w, r, what) {
+		if strings.HasPrefix(what, "friends/mirror") && s.app.friends.mirrorAPI(w, r, what) || s.app.windowAPI(w, r, what) {
 			return
 		}
 	}

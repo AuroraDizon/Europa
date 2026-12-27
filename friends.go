@@ -144,17 +144,20 @@ type Friends struct {
 	app *App
 	mu  sync.Mutex
 	friendsFile
-	priv   *ecdh.PrivateKey
-	lines  map[string]*line
-	on     *nowOn
-	onNote *recent // what plays from another Europa, and since when
-	farMu  sync.Mutex
-	nonces map[string]time.Time
-	pages  map[string][]byte // what was fetched, by friend, thing and version
+	priv    *ecdh.PrivateKey
+	lines   map[string]*line
+	on      *nowOn
+	onNote  *recent // what plays from another Europa, and since when
+	farMu   sync.Mutex
+	copyMu  sync.Mutex
+	copy    mirror // of another Europa's friends
+	changed chan struct{}
+	nonces  map[string]time.Time
+	pages   map[string][]byte // what was fetched, by friend, thing and version
 }
 
 func openFriends(a *App) *Friends {
-	f := &Friends{app: a, friendsFile: load[friendsFile](a.dir, "friends"), lines: map[string]*line{}, nonces: map[string]time.Time{}, pages: map[string][]byte{}}
+	f := &Friends{app: a, friendsFile: load[friendsFile](a.dir, "friends"), lines: map[string]*line{}, nonces: map[string]time.Time{}, pages: map[string][]byte{}, copy: load[mirror](a.dir, "mirror"), changed: make(chan struct{}, 1)}
 	var err error
 	if f.priv, err = ecdh.X25519().NewPrivateKey(f.Key); err != nil {
 		f.priv, _ = ecdh.X25519().GenerateKey(rand.Reader)
@@ -997,51 +1000,50 @@ func (f *Friends) accept(s string) (string, error) {
 
 // ---- for our own window and phones
 
+func (f *Friends) list() *friendList {
+	rows := []friendRow{}
+	f.mu.Lock()
+	for _, x := range f.Friends {
+		l := f.lines[x.ID]
+		o := friendRow{ID: x.ID, Name: x.Name, Seen: x.Seen.Unix()}
+		if l != nil {
+			o.Rev = l.rev
+			if o.Online = f.online(l); o.Online {
+				o.Now = l.now
+			}
+		}
+		rows = append(rows, o)
+	}
+	shared := []string{}
+	for k := range f.Shared {
+		shared = append(shared, k)
+	}
+	f.mu.Unlock()
+	slices.SortFunc(rows, func(a, b friendRow) int {
+		if a.Online != b.Online {
+			if a.Online {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
+	})
+	m := f.mine("")
+	f.mu.Lock()
+	m.Address = f.Me.Address
+	f.mu.Unlock()
+	return &friendList{f.myID(), m, f.name(), rows, shared, f.app.share.state().On}
+}
+
 func (f *Friends) api(w http.ResponseWriter, r *http.Request, what string, window bool) bool {
+	if !window && f.mirrorAPI(w, r, what) {
+		return true
+	}
 	q := r.URL.Query()
 	id := q.Get("id")
 	switch r.Method + " " + what {
 	case "GET friends":
-		type row struct {
-			ID     string `json:"id"`
-			Name   string `json:"name"`
-			Online bool   `json:"online"`
-			Rev    string `json:"rev"`
-			Now    *nowOn `json:"now"`
-			Seen   int64  `json:"seen"`
-		}
-		rows := []row{}
-		f.mu.Lock()
-		for _, x := range f.Friends {
-			l := f.lines[x.ID]
-			o := row{ID: x.ID, Name: x.Name, Seen: x.Seen.Unix()}
-			if l != nil {
-				o.Rev = l.rev
-				if o.Online = f.online(l); o.Online {
-					o.Now = l.now
-				}
-			}
-			rows = append(rows, o)
-		}
-		shared := []string{}
-		for k := range f.Shared {
-			shared = append(shared, k)
-		}
-		f.mu.Unlock()
-		slices.SortFunc(rows, func(a, b row) int {
-			if a.Online != b.Online {
-				if a.Online {
-					return -1
-				}
-				return 1
-			}
-			return strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
-		})
-		m := f.mine("")
-		f.mu.Lock()
-		m.Address = f.Me.Address
-		f.mu.Unlock()
-		reply(w, 200, map[string]any{"id": f.myID(), "me": m, "account": f.name(), "friends": rows, "shared": shared, "sharing": f.app.share.state().On})
+		reply(w, 200, f.list())
 	case "GET friends/page":
 		b := f.fetch(id, "page", "")
 		var p page

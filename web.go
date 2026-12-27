@@ -95,6 +95,12 @@ func (a *App) idle() bool {
 }
 
 func (a *App) tell(name string, data any) {
+	if name == "friends" && a.friends != nil {
+		select {
+		case a.friends.changed <- struct{}{}:
+		default:
+		}
+	}
 	e := event{name, data}
 	if ownEvents[name] || a.far.now().URL == "" {
 		a.send(e)

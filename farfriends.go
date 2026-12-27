@@ -4,6 +4,7 @@ package main
 // and the songs they hear with us, is fetched from there.
 
 import (
+	"bytes"
 	"context"
 	"crypto/cipher"
 	"encoding/binary"
@@ -50,6 +51,19 @@ func (f *Far) call(method, what string, body, out any) error {
 		return errFar
 	}
 	return nil
+}
+
+func (f *Far) send(ctx context.Context, what string, b []byte) {
+	c := f.now()
+	if c.URL == "" {
+		return
+	}
+	if r, err := http.NewRequestWithContext(ctx, "POST", c.URL+"/api/"+what, bytes.NewReader(b)); err == nil {
+		r.Header.Set("Authorization", "Bearer "+c.Key)
+		if res, err := f.http.RoundTrip(r); err == nil {
+			res.Body.Close()
+		}
+	}
 }
 
 func (f *Far) songs() ([]*Track, error) {

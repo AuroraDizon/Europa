@@ -9,7 +9,7 @@ export const track = x => ({id: x.id, t: x.t, a: x.a, al: x.a, len: x.len || 0, 
 const learn = l => l.map(x => { const t = track(x); if (!S.by.get(t.id)?.about || t.about) S.by.set(t.id, t); return t.id; });
 export async function changed() { if (S.tab !== 'podcasts') return; await load().catch(() => { }); if (S.tab === 'podcasts' && !found && document.activeElement?.id !== 'p-add') view ? open(view) : paint(); }
 async function load() { d = await U.api('podcasts'); learn(d.fresh); }
-export async function draw(b) { body = b; b.innerHTML = '<p>One moment…</p>'; try { await load(); } catch (x) { b.innerHTML = `<div class="note bad">${e(x.message)}</div>`; return; } if (S.tab === 'podcasts') { view = ''; found = null; paint(); } }
+export async function draw(b) { body = b; b.innerHTML = '<p>One moment…</p>'; try { await load(); } catch (x) { b.innerHTML = `${U.top()}<div class="note bad">${e(x.message)}</div>`; b.onclick = U.topped; return; } if (S.tab === 'podcasts') { view = ''; found = null; paint(); } }
 
 const day = at => at ? new Date(at * 1000).toLocaleDateString(undefined, {day: 'numeric', month: 'short', year: new Date(at * 1000).getFullYear() === new Date().getFullYear() ? undefined : 'numeric'}) : '';
 /** How far something has been heard, in words. */

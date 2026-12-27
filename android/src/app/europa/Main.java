@@ -33,7 +33,13 @@ public final class Main extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { if (r.getUrl().toString().startsWith(HOME)) return false; try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (RuntimeException ignored) { } return true; }
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { recreate(); return true; }
         });
-        web.setWebChromeClient(new WebChromeClient());
+        web.setWebChromeClient(new WebChromeClient() { // only our own page, only the camera, and only while a code is scanned
+            @Override public void onPermissionRequest(PermissionRequest r) {
+                if (!HOME.startsWith(r.getOrigin().toString()) || !Arrays.equals(r.getResources(), new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE})) { r.deny(); return; }
+                if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) r.grant(r.getResources());
+                else { if (camera != null) camera.deny(); camera = r; requestPermissions(new String[]{android.Manifest.permission.CAMERA}, 12); }
+            }
+        });
         player.watcher = this::event; web.loadUrl(HOME + "index.html"); Kept.resume(getApplicationContext(), this::event);
     }
 
@@ -75,6 +81,12 @@ public final class Main extends Activity {
         super.onNewIntent(i); if (invited(i)) { try { event(new JSONObject().put("kind", "link")); } catch (JSONException ignored) { } return; } if (!"app.europa.UPDATED".equals(i.getAction()) || installing < 0 || i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_SESSION_ID, -2) != installing) return; int st = i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999);
         if (st == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) { Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT); if (ask != null) try { startActivity(ask); } catch (RuntimeException ignored) { } } // Android asks whether it may
         else if (st != android.content.pm.PackageInstaller.STATUS_SUCCESS && st != -999) failed("Android didn’t install the new app.");
+    }
+
+    private PermissionRequest camera;
+    @Override public void onRequestPermissionsResult(int n, String[] p, int[] r) {
+        super.onRequestPermissionsResult(n, p, r); if (n != 12 || camera == null) return; PermissionRequest c = camera; camera = null;
+        if (r.length > 0 && r[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) c.grant(c.getResources()); else c.deny();
     }
 
     void event(JSONObject o) { run("window.europaEvent&&europaEvent(" + safe(o.toString()) + ")"); }

@@ -19,7 +19,7 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-const appVersion = "1.1.5"
+const appVersion = "1.1.6"
 
 const firstPort = 47961 // the window's; other computers use sharePort
 
@@ -231,7 +231,7 @@ func printCode(ans answer, full bool) {
 	if !full {
 		for _, x := range ans.Places[:min(2, len(ans.Places))] {
 			if q, err := qrcode.New(x.URL+"/#"+ans.Code, qrcode.Low); err == nil {
-				fmt.Printf("\nPoint the phone's camera at this (%s):\n%s", x.About, q.ToSmallString(false))
+				fmt.Printf("\nIn the Europa app, press “Scan the code” and point the phone at this (%s):\n%s", x.About, q.ToSmallString(false))
 			}
 		}
 	}

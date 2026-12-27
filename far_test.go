@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -538,5 +539,91 @@ func TestProfileOfAFriendWeCannotReach(t *testing.T) {
 	}
 	if d := time.Since(began); d > 5*time.Second {
 		t.Error("slow", d)
+	}
+}
+
+// A phone at the server sees the friends of whoever sits at the window that's connected to it.
+func TestFriendsOnThePhone(t *testing.T) {
+	a, ca, _ := start(t)
+	b, cb, _ := start(t)
+	s, _, _ := start(t)
+	for i, x := range []*App{a, b, s} {
+		srv := httptest.NewServer(http.HandlerFunc(x.share.serve))
+		t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+		x.share.mu.Lock()
+		x.share.On = true
+		x.share.mu.Unlock()
+		x.friends.mu.Lock()
+		x.friends.Me.Address, x.friends.Me.Name = srv.URL, []string{"Wren", "Theo", "Server"}[i]
+		x.friends.mu.Unlock()
+	}
+	var pic bytes.Buffer
+	png.Encode(&pic, image.NewGray(image.Rect(0, 0, 500, 500)))
+	ca.do("POST", "friends/pic?what=avatar", pic.Bytes(), nil)
+	cb.do("POST", "friends/pic?what=avatar", pic.Bytes(), nil)
+	var link struct{ Link string }
+	ca.do("POST", "friends/invite", nil, &link)
+	if n := cb.do("POST", "friends/add", map[string]string{"link": link.Link}, nil); n != 200 {
+		t.Fatal(n)
+	}
+	id := b.friends.myID()
+	ca.do("GET", "friends/page?id="+id, nil, nil) // the window looks at profiles by itself
+	var p page
+	ca.do("GET", "friends/page?id="+id, nil, &p)
+	ca.do("GET", "friends/pic?what=avatar&v="+p.Avatar+"&id="+id, nil, nil)
+
+	var k struct{ Key string }
+	ph := client{t, s.friends.Me.Address, &http.Client{}, " "}
+	ph.do("POST", "pair", map[string]any{"code": s.share.newCode(false), "name": "Juniper's phone"}, &k)
+	ph.key = k.Key
+	var l friendList
+	if ph.do("GET", "friends", nil, &l); len(l.Friends) != 0 || l.Me.Name != "Server" {
+		t.Fatalf("%+v", l)
+	}
+	if n := ph.do("POST", "friends/mirror", mirror{List: &friendList{}}, nil); n != 404 {
+		t.Error("a phone changed the copy", n)
+	}
+	if n := ca.do("POST", "far/connect", map[string]string{"url": s.friends.Me.Address, "code": s.share.newCode(true)}, nil); n != 200 {
+		t.Fatal(n)
+	}
+	defer a.far.api(httptest.NewRecorder(), httptest.NewRequest("POST", "/", nil), "far/leave")
+	ok := false
+	for range 50 {
+		time.Sleep(100 * time.Millisecond)
+		l = friendList{}
+		if ph.do("GET", "friends", nil, &l); len(l.Friends) == 1 && ph.do("GET", "friends/pic?what=avatar&v="+p.Avatar+"&id="+id, nil, nil) == 200 && ph.do("GET", "friends/pic?what=avatar&id=me&v="+l.Me.Avatar, nil, nil) == 200 {
+			ok = true
+			break
+		}
+	}
+	if !ok || l.Me.Name != "Wren" || l.Friends[0].Name != "Theo" || !l.Friends[0].Online || l.Me.Address != "" {
+		t.Fatalf("%v %+v", ok, l)
+	}
+	var q page
+	if n := ph.do("GET", "friends/page?id="+id, nil, &q); n != 200 || q.Name != "Theo" {
+		t.Error(n, q)
+	}
+	for _, x := range []string{"../../sharing", "me-avatar-x/../..", ""} {
+		if n := ph.do("GET", "friends/pic?what=avatar&id=me&v="+url.QueryEscape(x), nil, nil); n != 404 {
+			t.Error("a file it shouldn't give", x, n)
+		}
+	}
+	s.friends.copyMu.Lock()
+	s.friends.copy.At = time.Now().Add(-time.Hour)
+	s.friends.copyMu.Unlock()
+	l = friendList{}
+	if ph.do("GET", "friends", nil, &l); len(l.Friends) != 1 || l.Friends[0].Online {
+		t.Error("still there an hour later", l)
+	}
+	if len(s.friends.Friends) != 0 {
+		t.Error("the server has friends of its own")
+	}
+	ca.do("POST", "far/forget", nil, nil)
+	l = friendList{}
+	if ph.do("GET", "friends", nil, &l); len(l.Friends) != 0 {
+		t.Error("the copy stayed behind")
+	}
+	if x, _ := os.ReadDir(s.friends.mirrorDir()); len(x) != 0 {
+		t.Error("the pictures stayed behind")
 	}
 }

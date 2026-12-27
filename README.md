@@ -52,7 +52,7 @@ Press ••• next to a song and choose **Edit song and file name**, or **Edit
 ## Listen on your phone
 
 1. In Europa on the computer, open **Phone** and turn sharing on. If Windows asks about the network, choose *Allow*.
-2. Press **Make a code**, and point the phone's camera at the picture. Open the link it finds and press **Open in the Europa app**. You can also type the address and the code into the app. A code works once, for ten minutes.
+2. Press **Make a code**, then **Scan the code** in the app, and point the phone at the picture. You can also type the address and the code. A code works once, for ten minutes. Without the app, the phone's own camera opens your music in the browser.
 
 This also works for a server your window is connected to with a computer's code: **Phone** then makes codes for that one. `--pair` shows the picture in the terminal.
 
@@ -121,7 +121,7 @@ On Windows, turn on *Start with Windows* in Settings. Other computers can open t
 
 With Europa installed on both, the window on one can play the music of the other: choose **Connect to another Europa** in Settings, and type the address and a code. The music library with its audiobooks, and the playlists, then come from there. Your friends, videos, podcasts, radio stations, the window's looks, the small player and the updates stay your own. No shared folders are needed. *Use this computer's music* in Settings switches to your own songs, and one press goes back again.
 
-Make the code with `--pair-computer`, or on a computer with a window under **Phone** › *Make a code for a computer*. That computer may then also add folders, edit songs, set up Last.fm and connect other devices, so make one only for a computer of your own. With an ordinary code it can play everything and make playlists. CDs work with a computer's own music only.
+Make the code with `--pair-computer`, or on a computer with a window under **Phone** › *Make a code for a computer*. A copy of your friends list goes along, so that your phone can show it there. That computer may then also add folders, edit songs, set up Last.fm and connect other devices, so make one only for a computer of your own. With an ordinary code it can play everything and make playlists. CDs work with a computer's own music only.
 
 ## Last.fm
 
@@ -136,7 +136,7 @@ Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) 
 Go 1.27 or newer. In PowerShell set `$env:GOOS` and so on instead of writing them in front.
 
 ```sh
-python tools/winres.py europa.ico 1.1.5
+python tools/winres.py europa.ico 1.1.6
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o dist/Europa.exe .
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa-linux .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/europa-arm64 .
@@ -145,7 +145,7 @@ go test .
 
 Android: see the top of `android/build.sh`. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
 
-Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.1.5 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
+Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.1.6 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
 
 ## Reporting problems
 

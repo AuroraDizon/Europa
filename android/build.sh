@@ -10,7 +10,7 @@ KEYS="${KEYS:-.}"; J="$PLATFORM/android.jar"; X=""; S=":"; [ -f "$BUILD_TOOLS/aa
 [ -n "$JAVA_HOME" ] && PATH="$( (command -v cygpath >/dev/null && cygpath -u "$JAVA_HOME") || echo "$JAVA_HOME")/bin:$PATH"
 [ -f "$KEYS/key.jks" ] && [ -f "$KEYS/key.pass" ] || { echo "No key.jks and key.pass in $KEYS"; exit 1; }
 rm -rf gen obj assets out; mkdir -p gen obj assets out
-cp -r ../web assets/web; rm -f assets/web/europa.wsz assets/web/cd.js assets/web/edit.js assets/web/skin.js
+cp -r ../web assets/web; rm -f assets/web/europa.wsz assets/web/cd.js assets/web/edit.js assets/web/skin.js; cp jsqr/jsQR.js assets/web/
 "$BUILD_TOOLS/aapt2$X" compile --dir res -o obj/res.zip
 "$BUILD_TOOLS/aapt2$X" link ${TEST:+--debug-mode} -I "$J" --manifest AndroidManifest.xml -A assets --java gen -o out/unsigned.apk obj/res.zip
 javac -nowarn -encoding UTF-8 --release 11 -classpath "$J" -d obj gen/app/europa/R.java src/app/europa/*.java
