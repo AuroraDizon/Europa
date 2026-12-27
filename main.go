@@ -126,18 +126,17 @@ func main() {
 	}()
 	web := &http.Server{Handler: a, ReadHeaderTimeout: 10 * time.Second}
 	go web.Serve(ln)
+	waiting := false
 	if *port != 0 || *server {
-		err := a.share.set(true, *port)
-		for i := 0; err != nil && *server && i < 30; i++ { // the one before it may still be closing
-			if i == 0 {
-				fmt.Println("Another program is using Europa's port. Waiting for it to close…")
-			}
-			time.Sleep(time.Second)
-			err = a.share.set(true, *port)
-		}
-		if err != nil && *server {
-			os.Remove(sesFile)
-			stopWith(err.Error() + " Close the other one, or choose another port with --port.")
+		if err := a.share.set(true, *port); err != nil && *server { // the one before it may still be closing
+			waiting = true
+			fmt.Fprintln(os.Stderr, err, "It starts as soon as the port is free. Another port can be chosen with --port.")
+			go func() {
+				for a.share.set(true, *port) != nil {
+					time.Sleep(time.Second)
+				}
+				a.sayShared()
+			}()
 		} else if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
@@ -153,8 +152,9 @@ func main() {
 	case *noWindow:
 		fmt.Println(a.ticket())
 	case *server:
-		st := a.share.state()
-		fmt.Printf("Europa %s is sharing music on port %d.\nTo connect a phone or a browser, run: europa --pair\nTo connect Europa on another computer, run: europa --pair-computer\n", appVersion, st.Port)
+		if !waiting {
+			a.sayShared()
+		}
 	default:
 		if openWindow(a.ticket(), profile, a.windowBrowser()) != nil {
 			os.Remove(sesFile)
@@ -244,4 +244,8 @@ func printCode(ans answer, full bool) {
 func stopWith(msg string) {
 	showError(msg)
 	os.Exit(1)
+}
+
+func (a *App) sayShared() {
+	fmt.Printf("Europa %s is sharing music on port %d.\nTo connect a phone or a browser, run: europa --pair\nTo connect Europa on another computer, run: europa --pair-computer\n", appVersion, a.share.state().Port)
 }
