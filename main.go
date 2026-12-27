@@ -125,7 +125,18 @@ func main() {
 	web := &http.Server{Handler: a, ReadHeaderTimeout: 10 * time.Second}
 	go web.Serve(ln)
 	if *port != 0 || *server {
-		if err := a.share.set(true, *port); err != nil {
+		err := a.share.set(true, *port)
+		for i := 0; err != nil && *server && i < 30; i++ { // the one before it may still be closing
+			if i == 0 {
+				fmt.Println("Another program is using Europa's port. Waiting for it to close…")
+			}
+			time.Sleep(time.Second)
+			err = a.share.set(true, *port)
+		}
+		if err != nil && *server {
+			os.Remove(sesFile)
+			stopWith(err.Error() + " Close the other one, or choose another port with --port.")
+		} else if err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
 	} else {
