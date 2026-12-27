@@ -627,3 +627,48 @@ func TestFriendsOnThePhone(t *testing.T) {
 		t.Error("the pictures stayed behind")
 	}
 }
+
+func TestInOrder(t *testing.T) {
+	_, c, _ := start(t)
+	ids := []string{}
+	for _, n := range []string{"a", "b", "c"} {
+		var p Playlist
+		c.do("POST", "playlists/save", Playlist{Name: n}, &p)
+		ids = append(ids, p.ID)
+	}
+	c.do("POST", "playlists/order", []string{ids[2], "gone", ids[0]}, nil)
+	var l []Playlist
+	if c.do("GET", "playlists", nil, &l); len(l) != 3 || l[0].Name+l[1].Name+l[2].Name != "cab" {
+		t.Error(l)
+	}
+	if s := c.do("POST", "playlists/order", []byte("nonsense"), nil); s != 400 {
+		t.Error(s)
+	}
+}
+
+// Why a friend's profile can't be shown.
+func TestFriendNotes(t *testing.T) {
+	a, _, _ := start(t)
+	a.friends.mu.Lock()
+	x := &friend{ID: "aabbccdd", Name: "Theo", Pub: a.friends.priv.PublicKey().Bytes()}
+	a.friends.Friends = append(a.friends.Friends, x)
+	l := &line{news: make(chan struct{}, 1), open: map[string]bool{}, cancel: make(chan struct{})}
+	a.friends.lines[x.ID] = l
+	a.friends.mu.Unlock()
+	note := func() string { return a.friends.list().Friends[0].Note }
+	if note() != notMet {
+		t.Error(note())
+	}
+	a.friends.mu.Lock()
+	l.heard = time.Now()
+	a.friends.mu.Unlock()
+	if !strings.Contains(note(), "too old") {
+		t.Error(note())
+	}
+	a.friends.mu.Lock()
+	l.gives = true
+	a.friends.mu.Unlock()
+	if note() != "" {
+		t.Error(note())
+	}
+}

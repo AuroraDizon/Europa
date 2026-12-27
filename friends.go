@@ -1000,16 +1000,21 @@ func (f *Friends) accept(s string) (string, error) {
 
 // ---- for our own window and phones
 
+const notMet = "Their profile shows up here once you've both been online at the same time."
+
 func (f *Friends) list() *friendList {
 	rows := []friendRow{}
 	f.mu.Lock()
 	for _, x := range f.Friends {
 		l := f.lines[x.ID]
-		o := friendRow{ID: x.ID, Name: x.Name, Seen: x.Seen.Unix()}
+		o := friendRow{ID: x.ID, Name: x.Name, Seen: x.Seen.Unix(), Note: notMet}
 		if l != nil {
 			o.Rev = l.rev
 			if o.Online = f.online(l); o.Online {
-				o.Now = l.now
+				o.Now, o.Note = l.now, ""
+				if len(x.URLs) == 0 && !l.gives {
+					o.Note = "Their Europa is too old to send its profile to yours. It works once they have version 1.1.4 or newer (it's at the bottom of their Settings), or once they turn on sharing under Phone."
+				}
 			}
 		}
 		rows = append(rows, o)

@@ -322,6 +322,14 @@ func (a *App) commonAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		}
 		a.tell("playlists", nil)
 		reply(w, 200, p)
+	case "POST playlists/order":
+		var ids []string
+		err := read(r, &ids)
+		if err == nil {
+			err = a.lists.order(ids)
+		}
+		a.tell("playlists", nil)
+		done(w, err)
 	case "POST playlists/delete":
 		a.lists.delete(q.Get("id"))
 		a.tell("playlists", nil)

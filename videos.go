@@ -352,6 +352,16 @@ func (v *Videos) api(w http.ResponseWriter, r *http.Request, what string, window
 			return true
 		}
 		reply(w, 200, p)
+	case "POST videos/order":
+		var ids []string
+		if err := read(r, &ids); err != nil {
+			done(w, err)
+			return true
+		}
+		v.mu.Lock()
+		defer v.mu.Unlock()
+		v.Lists = inOrder(v.Lists, ids)
+		done(w, v.keep())
 	case "POST videos/unlist":
 		v.mu.Lock()
 		defer v.mu.Unlock()

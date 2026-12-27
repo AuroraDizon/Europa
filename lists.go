@@ -129,3 +129,23 @@ func addSkin(dir, name string, from io.Reader) error {
 	}
 	return swapIn(filepath.Join(dir, "skins", fileName(name)+".wsz"), b)
 }
+
+// inOrder puts the lists in the order of these IDs; ones that aren't named stay behind them.
+func inOrder(l []Playlist, ids []string) []Playlist {
+	l = slices.Clone(l)
+	at := func(x Playlist) int {
+		if i := slices.Index(ids, x.ID); i >= 0 {
+			return i
+		}
+		return len(ids)
+	}
+	slices.SortStableFunc(l, func(a, b Playlist) int { return at(a) - at(b) })
+	return l
+}
+
+func (p *Playlists) order(ids []string) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.list = inOrder(p.list, ids)
+	return saveKept(p.dir, "playlists", p.list)
+}

@@ -29,6 +29,7 @@ type friendRow struct {
 	Rev    string `json:"rev"`
 	Now    *nowOn `json:"now"`
 	Seen   int64  `json:"seen"`
+	Note   string `json:"note,omitempty"` // why the profile can't be shown
 }
 
 type friendList struct {
@@ -59,7 +60,7 @@ func (f *Friends) copied() *mirror {
 		l := *m.List
 		l.Friends = slices.Clone(l.Friends)
 		for i := range l.Friends {
-			l.Friends[i].Online, l.Friends[i].Now = false, nil
+			l.Friends[i].Online, l.Friends[i].Now, l.Friends[i].Note = false, nil, notMet
 		}
 		m.List = &l
 	}

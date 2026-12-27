@@ -330,6 +330,25 @@ func (r *Radio) api(w http.ResponseWriter, q *http.Request, what string) bool {
 		}
 		r.app.tell("radio", nil)
 		reply(w, 200, s)
+	case "POST radio/order":
+		var ids []string
+		if err := read(q, &ids); err != nil {
+			done(w, err)
+			return true
+		}
+		at := func(s station) int {
+			if i := slices.Index(ids, s.ID); i >= 0 {
+				return i
+			}
+			return len(ids)
+		}
+		r.mu.Lock()
+		next := slices.Clone(r.stations)
+		slices.SortStableFunc(next, func(a, b station) int { return at(a) - at(b) })
+		r.stations = next
+		err := saveKept(r.app.dir, "radio", next)
+		r.mu.Unlock()
+		done(w, err)
 	case "POST radio/rename", "POST radio/remove":
 		name := clip(q.URL.Query().Get("name"), 100)
 		r.mu.Lock()

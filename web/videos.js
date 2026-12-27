@@ -29,7 +29,7 @@ function paint() {
   const o = $('#v-list', b);
   if (!p && view === 'lists') {
     o.innerHTML = `<div class="row" style="margin-bottom:8px"><button class="btn" data-a="new">${U.icon('plus', 17)}New playlist</button></div>`;
-    for (const l of lists) { const r = row(l.name, U.many(l.tracks.length, 'video'), l.tracks[0]); r.onclick = ev => { if (ev.target.closest('.more')) U.menu({type: 'click', currentTarget: $('.more', r)}, listMenu(l)); else { inside = l.id; body.scrollTop = 0; paint(); } }; o.append(r); }
+    for (const l of lists) { const r = row(l.name, U.many(l.tracks.length, 'video'), l.tracks[0], null, lists.length > 1); if (lists.length > 1) U.dragRows(r, lists.indexOf(l), async (k, to) => { lists = U.move(lists, k, to); paint(); await U.post('videos/order', lists.map(x => x.id)); }); r.onclick = ev => { if (ev.target.closest('.grip')) return; if (ev.target.closest('.more')) U.menu({type: 'click', currentTarget: $('.more', r)}, listMenu(l)); else { inside = l.id; body.scrollTop = 0; paint(); } }; o.append(r); }
     if (!lists.length) o.append(U.make('<p>Make playlists for your music videos, such as “Live” or “Eighties”. Add videos with ••• next to them.</p>'));
   } else {
     const l = p ? p.tracks.map(get).filter(Boolean) : view === 'recent' ? recent() : byNew(), ids = l.map(v => v.id);
@@ -37,7 +37,7 @@ function paint() {
     l.forEach((v, k) => {
       const r = row(v.t, [v.by, view === 'recent' && !p ? U.ago(v.seen) : ''].filter(Boolean).join(' · '), v.id, v, !!p); r.dataset.id = v.id; r.classList.toggle('on', now?.id === v.id);
       r.onclick = ev => { if (ev.target.closest('.grip')) return; if (ev.target.closest('.out')) U.guard(takeOut)(v, p); else if (ev.target.closest('.more')) U.menu({type: 'click', currentTarget: $('.more', r)}, videoMenu(v, p)); else { play(v.id, p ? ids : [v.id]); lineOf = p?.id || ''; heads(); } }; r.oncontextmenu = ev => { ev.preventDefault(); U.menu(ev, videoMenu(v, p)); };
-      if (p) { $('.more', r).insertAdjacentHTML('beforebegin', `<button class="icon out" aria-label="Remove from this playlist" title="Remove from this playlist">${U.icon('close', 18)}</button>`); drag(r, k, p); r.addEventListener('keydown', ev => { const to = k + (ev.key === 'ArrowUp' ? -1 : ev.key === 'ArrowDown' ? 1 : 0); if (ev.altKey && to !== k && to >= 0 && to < l.length) { ev.preventDefault(); moveTo(p, k, to).then(() => body.querySelectorAll('.v-row')[to]?.focus()); } }); }
+      if (p) { $('.more', r).insertAdjacentHTML('beforebegin', `<button class="icon out" aria-label="Remove from this playlist" title="Remove from this playlist">${U.icon('close', 18)}</button>`); U.dragRows(r, p.tracks.indexOf(v.id), async (k, to) => { await moveTo(p, k, to); body.querySelectorAll('.v-row')[to]?.focus({preventScroll: true}); }, paint); }
       o.append(r);
     });
   }
@@ -49,14 +49,6 @@ function row(name, sub, pic, v, grip) {
   $('img', r)?.addEventListener('error', ev => ev.target.remove()); r.addEventListener('keydown', ev => { if (ev.key === 'Enter' && ev.target === r) r.click(); }); return r;
 }
 async function moveTo(p, k, to) { const l = [...p.tracks]; l.splice(to, 0, ...l.splice(k, 1)); p.tracks = l; if (now && line.length > 1 && [...line].sort().join() === [...l].sort().join()) line = l; paint(); await U.post('videos/list', p); }
-function drag(r, k, p) {
-  $('.grip', r).addEventListener('pointerdown', e => {
-    e.preventDefault(); const rows = [...r.parentNode.children], h = r.offsetHeight, y0 = e.clientY + body.scrollTop; let to = k; r.classList.add('moving'); r.setPointerCapture(e.pointerId);
-    r.onpointermove = e => { const d = e.clientY + body.scrollTop - y0; r.style.transform = `translateY(${d}px)`; to = Math.max(0, Math.min(rows.length - 1, Math.round(k + d / h))); rows.forEach((x, i) => { if (x !== r) x.style.transform = i > k && i <= to ? `translateY(${-h}px)` : i < k && i >= to ? `translateY(${h}px)` : ''; }); };
-    r.onpointerup = r.onpointercancel = e => { r.onpointermove = r.onpointerup = r.onpointercancel = null; if (e.type === 'pointerup' && to !== k) U.guard(moveTo)(p, k, to); else paint(); };
-  });
-}
-
 const playlistIn = s => /[?&]list=([A-Za-z0-9_-]{10,80})/.exec(s)?.[1];
 /** YouTube's own player says which videos are in a playlist (up to 200). */
 function videosOf(list) {
