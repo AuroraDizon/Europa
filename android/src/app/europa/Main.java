@@ -22,7 +22,7 @@ public final class Main extends Activity {
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle b) {
-        super.onCreate(b); player = Player.get(this);
+        super.onCreate(b); player = Player.get(this); invited(getIntent());
         if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true); // only in test builds: TEST=1 bash android/build.sh
         FrameLayout root = new FrameLayout(this); root.setBackgroundColor(0xFF04050C); web = new WebView(this); web.setBackgroundColor(0xFF04050C); root.addView(web); setContentView(root);
         if (Build.VERSION.SDK_INT >= 30) { getWindow().setDecorFitsSystemWindows(false); root.setOnApplyWindowInsetsListener((v, w) -> { Insets i = w.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()); v.setPadding(i.left, i.top, i.right, i.bottom); return WindowInsets.CONSUMED; }); }
@@ -63,9 +63,16 @@ public final class Main extends Activity {
             android.app.PendingIntent done = android.app.PendingIntent.getActivity(this, 9, new Intent(this, Main.class).setAction("app.europa.UPDATED"), android.app.PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0)); installing = id; s.commit(done.getIntentSender());
         } catch (IOException | RuntimeException e) { if (s != null) s.abandon(); failed("The new app couldn’t be downloaded. Try again in a moment."); } finally { if (h != null) h.disconnect(); }
     }
+    /** An address and a code from a picture code, by way of the browser. The page asks before it connects anywhere. */
+    private volatile String link = "";
+    private boolean invited(Intent i) {
+        Uri u = i == null || !Intent.ACTION_VIEW.equals(i.getAction()) || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0 ? null : i.getData(); if (u == null || !"europa".equals(u.getScheme()) || !"connect".equals(u.getHost())) return false;
+        String at = u.getQueryParameter("url"), code = u.getQueryParameter("code"); setIntent(new Intent(this, Main.class)); if (at == null || code == null || at.length() > 200 || code.length() > 20 || !at.matches("https?://[\\w.:\\[\\]-]+")) return false;
+        try { link = new JSONObject().put("url", at).put("code", code).toString(); } catch (JSONException e) { return false; } return true;
+    }
     private void failed(String why) { try { event(new JSONObject().put("kind", "updatefailed").put("text", why)); } catch (JSONException ignored) { } }
     @SuppressWarnings("deprecation") @Override protected void onNewIntent(Intent i) {
-        super.onNewIntent(i); if (!"app.europa.UPDATED".equals(i.getAction()) || installing < 0 || i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_SESSION_ID, -2) != installing) return; int st = i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999);
+        super.onNewIntent(i); if (invited(i)) { try { event(new JSONObject().put("kind", "link")); } catch (JSONException ignored) { } return; } if (!"app.europa.UPDATED".equals(i.getAction()) || installing < 0 || i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_SESSION_ID, -2) != installing) return; int st = i.getIntExtra(android.content.pm.PackageInstaller.EXTRA_STATUS, -999);
         if (st == android.content.pm.PackageInstaller.STATUS_PENDING_USER_ACTION) { Intent ask = i.getParcelableExtra(Intent.EXTRA_INTENT); if (ask != null) try { startActivity(ask); } catch (RuntimeException ignored) { } } // Android asks whether it may
         else if (st != android.content.pm.PackageInstaller.STATUS_SUCCESS && st != -999) failed("Android didn’t install the new app.");
     }
@@ -90,6 +97,8 @@ public final class Main extends Activity {
             });
         }
         @JavascriptInterface public String connection() { try { return new JSONObject().put("url", Net.url(Main.this)).toString(); } catch (JSONException e) { return "{}"; } }
+        @JavascriptInterface public String link() { String l = link; link = ""; return l; }
+        @JavascriptInterface public void moved(boolean elsewhere) { ui(() -> { if (elsewhere) { player.forget(); Kept.clear(Main.this); } web.reload(); }); }
         @JavascriptInterface public void forget() { Net.prefs(Main.this).edit().remove("url").remove("key").commit(); }
         @JavascriptInterface public void leave() { forget(); ui(() -> { player.forget(); Kept.clear(Main.this); web.reload(); }); }
         @JavascriptInterface public void update() { net.execute(Main.this::install); }

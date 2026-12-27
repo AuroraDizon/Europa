@@ -45,7 +45,7 @@ button,input,select{font:inherit;color:inherit}button{background:none;border:0;c
 #body{flex:1;min-height:0;overflow:auto;padding:4px 16px 20px 22px;scrollbar-width:thin;scrollbar-color:rgba(170,200,255,.28) transparent;display:flex;flex-direction:column}
 #body>*{flex-shrink:0}#body p{color:var(--soft);max-width:60ch}#body p+p{margin-top:8px}#body a{color:var(--ice)}
 .icon{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;color:var(--soft);flex:none}.icon:hover{background:rgba(160,190,255,.13);color:#fff}
-.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:7px 16px;border-radius:12px;background:rgba(160,190,255,.10);box-shadow:inset 0 0 0 1px var(--line),inset 0 1px 0 rgba(255,255,255,.10);white-space:nowrap}
+.btn{text-decoration:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:38px;padding:7px 16px;border-radius:12px;background:rgba(160,190,255,.10);box-shadow:inset 0 0 0 1px var(--line),inset 0 1px 0 rgba(255,255,255,.10);white-space:nowrap}
 .btn:hover{background:rgba(160,190,255,.18)}.btn.main{background:linear-gradient(180deg,color-mix(in srgb,var(--ice) 88%,#fff),color-mix(in srgb,var(--ice) 62%,var(--deep2)));color:#0b0a22;font-weight:600}.btn.main:hover{filter:brightness(1.08)}.btn:disabled{opacity:.45;cursor:default}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.row.gap{margin-top:14px}.grow{flex:1;min-width:0}
 input[type=text],input[type=search],input[type=password],select{height:38px;padding:0 12px;border-radius:12px;border:0;background:rgba(6,8,24,.55);box-shadow:inset 0 0 0 1px var(--line);min-width:0;width:100%;user-select:text;-webkit-user-select:text}
