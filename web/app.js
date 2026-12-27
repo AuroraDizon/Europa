@@ -31,7 +31,7 @@ const post = (what, body = {}) => api(what, body);
 export const THEMES = {
   europa: ['Europa', '#a6dcff', '#3d2280'], amethyst: ['Amethyst', '#d9c2ff', '#4a1583'], aurora: ['Aurora', '#a5f5df', '#14406b'], ember: ['Io', '#ffd9a0', '#7a1f3a'], rose: ['Rose ice', '#ffd0e4', '#5a1d6e'], silver: ['Silver', '#eaf0fa', '#2b3350'],
 };
-const LOOK = {theme: 'europa', ice: '#a6dcff', deep: '#3d2280', sky: 'stars', many: 1, twinkle: true, spin: 1, bars: true, art: false, glass: .62, skin: '', zoom: 2, playlist: true, equalizer: false};
+const LOOK = {theme: 'europa', ice: '#a6dcff', deep: '#3d2280', sky: 'stars', many: 1, twinkle: true, spin: 1, bars: true, art: false, plain: false, glass: .62, skin: '', zoom: 2, playlist: true, equalizer: false};
 export const S = {tracks: [], by: new Map(), lists: [], queue: [], base: [], i: -1, shuffle: false, repeat: 'off', volume: .8, muted: false, balance: 0, eqOn: false, boost: 1, eq: Array(10).fill(0), pre: 0, look: {...LOOK}, tab: '', browser: '', popout: true, speed: 1, progress: {}, onAir: {}, ctx: '', asked: false, noUpdates: false, ordered: true, vloop: 'off', view: 'songs', sort: 'album', /* only what a phone may do */ remote: false, /* a phone or a browser, not Europa’s own window */ web: false, /* the other Europa whose music this is */ far: null, windows: false, version: '', scanning: false, kept: new Set()};
 window.S = S;
 const REMEMBER = ['queue', 'base', 'i', 'shuffle', 'repeat', 'volume', 'muted', 'balance', 'boost', 'eqOn', 'eq', 'pre', 'look', 'view', 'sort', 'browser', 'popout', 'speed', 'ctx', 'asked', 'noUpdates', 'ordered', 'vloop'];
@@ -83,7 +83,7 @@ function pick(accept, multiple) { const f = $('#file'); f.accept = accept; f.mul
 // ---- playing
 
 export let engine; let ring, winamp = null, heard = null, holdTimer;
-const about = id => { const t = song(id); return {id, t: t?.t || '', a: who(t), al: t?.al || '', c: !!t?.c, len: Math.round((t?.len || 0) * 1000), f: t?.f || '', r: isTalk(t), at: Math.round(resumeAt(id) * 1000)}; };
+const about = id => { const t = song(id); return {id, t: t?.t || '', a: who(t), al: t?.al || '', c: !!t?.c && !S.look.plain, len: Math.round((t?.len || 0) * 1000), f: t?.f || '', r: isTalk(t), at: Math.round(resumeAt(id) * 1000)}; };
 
 const keyOf = ids => ids.length ? `${ids.length} ${ids[0]} ${ids.at(-1)}` : '-';
 /** The big Play button of what's on is a Pause button. */
@@ -132,7 +132,7 @@ function buttons() {
 // the small player on top of other windows (Windows only): Europa is told what's on, and draws it itself
 let popped = '', popTimer;
 function popout() { if (S.web || !S.windows) return; clearTimeout(popTimer); popTimer = setTimeout(() => {
-  const v = videoPart?.showing(), t = now(), s = v && (v.playing || !engine.playing) ? {...v, song: ''} : t ? {title: t.live && S.onAir[t.id] || t.t, who: t.live && S.onAir[t.id] ? t.t : who(t), live: !!t.live, song: t.c && (!t.far || t.own) ? t.id : '', video: '', playing: engine.playing, pos: engine.time, len: length()} : {title: ''}, x = {on: S.popout, ice: S.look.ice, deep: S.look.deep, ...s}, k = JSON.stringify({...x, pos: Math.round(x.pos - (x.playing ? performance.now() / 1000 : 0))});
+  const v = videoPart?.showing(), t = now(), s = v && (v.playing || !engine.playing) ? {...v, song: '', video: S.look.plain ? '' : v.video} : t ? {title: t.live && S.onAir[t.id] || t.t, who: t.live && S.onAir[t.id] ? t.t : who(t), live: !!t.live, song: t.c && !S.look.plain && (!t.far || t.own) ? t.id : '', video: '', playing: engine.playing, pos: engine.time, len: length()} : {title: ''}, x = {on: S.popout, ice: S.look.ice, deep: S.look.deep, ...s}, k = JSON.stringify({...x, pos: Math.round(x.pos - (x.playing ? performance.now() / 1000 : 0))});
   if (k !== popped) { popped = k; post('popout', x).catch(() => { popped = ''; }); } }, 60); }
 function popped_(what) { const v = videoPart?.showing(); if (friendPart?.guest()) return v && what === 'play' ? friendPart.steer(v.playing ? 'pause' : 'play', 0, v.pos) : act(what); if (v && (v.playing || !engine.playing)) videoPart.act(what); else act(what); }
 function tell(what, x) {
@@ -166,10 +166,10 @@ function waiting() { const w = engine.waiting; if (!w && slowFor < 2) { slowFor 
 function songChanged() {
   slowFor = 0;
   const t = now(); clearInterval(airTimer); if (t?.live && S.web) { const f = () => engine.playing && api('radio/now?id=' + t.id).then(x => { if (x.title && S.onAir[t.id] !== x.title) { S.onAir[t.id] = x.title; if (now()?.id === t.id) onAirNow(t.id); } }).catch(() => { }); setTimeout(f, 3000); airTimer = setInterval(f, 15000); } engine.rate(isTalk(t) ? S.speed : 1); engine.repeat(isTalk(t) || t?.far ? 'off' : S.repeat); buttons(); ring.song(t ? t.t : 'Europa', under(t));
-  const a = $('#art'); a.classList.toggle('has', !!t?.c); $('.name').classList.toggle('over', !!t?.c); if (t?.c && S.look.art) a.style.backgroundImage = `url("${cover(t, false)}")`;
+  const a = $('#art'); const art = !!t?.c && !S.look.plain; a.classList.toggle('has', art); $('.name').classList.toggle('over', art); if (t?.c && S.look.art) a.style.backgroundImage = `url("${cover(t, false)}")`;
   const m = $('#mini'); m.hidden = !t; if (t) { m.innerHTML = `${pic(t, 20)}<button class="txt" style="text-align:left"><b>${esc(t.t)}</b><small>${esc(who(t))}</small></button><button class="icon go" aria-label="Play or pause">${icon(engine.playing ? 'pause' : 'play', 22)}</button><button class="icon nx" aria-label="Next song">${icon('next')}</button>`; $('.go', m).onclick = () => act('play'); $('.nx', m).onclick = () => act('next'); $('.txt', m).onclick = () => open(''); }
   if (t?.far) $('.name').classList.toggle('over', false);
-  if (!native && 'mediaSession' in navigator) navigator.mediaSession.metadata = t ? new MediaMetadata({title: t.t, artist: who(t), album: t.al || '', artwork: t.c ? [{src: new URL(cover(t), location.href).href, sizes: '256x256', type: 'image/jpeg'}] : []}) : null;
+  if (!native && 'mediaSession' in navigator) navigator.mediaSession.metadata = t ? new MediaMetadata({title: t.t, artist: who(t), album: t.al || '', artwork: S.look.plain ? [{src: new URL('icon.png', location.href).href, type: 'image/png'}] : t.c ? [{src: new URL(cover(t), location.href).href, sizes: '256x256', type: 'image/jpeg'}] : []}) : null;
   $$('.song-row').forEach(mark); $$('.ep').forEach(r => r.classList.toggle('on', r.dataset.id === S.queue[S.i])); progress(); winamp?.song();
 }
 const mark = r => { const on = r.dataset.q !== undefined ? +r.dataset.q === S.i : r.dataset.id === S.queue[S.i]; r.classList.toggle('on', on); if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current'); };
@@ -357,12 +357,12 @@ function drawLook(b) {
   const L = S.look, d = make(`${native ? '<div class="row" style="margin-bottom:6px"><button class="btn" data-a="sound">Sound and equalizer</button><button class="btn" data-a="widget">Put Europa on the home screen</button></div>' : ''}<h2>Moon and colors</h2><div class="swatches">${Object.entries(THEMES).map(([k, [n, i, p]]) => `<button class="sw ${L.theme === k ? 'on' : ''}" data-theme="${k}" style="--a:${i};--b:${p}"><i></i>${n}</button>`).join('')}</div>
   <div class="set"><span>Your own colors</span><span class="row"><input type="color" value="${L.ice}" data-c="ice" aria-label="Color of the ice"><input type="color" value="${L.deep}" data-c="deep" aria-label="Color of the shadows"></span></div>
   <label class="set"><span>Europa turns</span><select data-n="spin">${[[0, 'Not at all'], [.4, 'Slowly'], [1, 'Calmly'], [2.5, 'Quickly']].map(([v, n]) => `<option value="${v}"${L.spin === v ? ' selected' : ''}>${n}</option>`).join('')}</select><small>You can also turn it with your finger or mouse.</small></label>
-  <label class="set"><span>Show the album’s cover on the moon</span><input type="checkbox" data-b="art" ${L.art ? 'checked' : ''}></label>${native ? '' : `<label class="set"><span>Show the sound around the ring</span><input type="checkbox" data-b="bars" ${L.bars ? 'checked' : ''}></label>`}
+  <label class="set"><span>Show the album’s cover on the moon</span><input type="checkbox" data-b="art" ${L.art ? 'checked' : ''}></label><label class="set"><span>Hide covers and other pictures</span><input type="checkbox" data-b="plain" ${L.plain ? 'checked' : ''}><small>Shows the Europa logo instead, for albums, podcasts, stations and videos. Your friends keep their pictures.</small></label>${native ? '' : `<label class="set"><span>Show the sound around the ring</span><input type="checkbox" data-b="bars" ${L.bars ? 'checked' : ''}></label>`}
   <h2>Sky</h2><label class="set"><span>Background</span><select data-k="sky">${Object.entries(SKIES).map(([k, n]) => `<option value="${k}"${L.sky === k ? ' selected' : ''}>${n}</option>`).join('')}</select></label><label class="set"><span>How many stars</span><input type="range" min=".2" max="2.5" step=".1" value="${L.many}" data-n="many"></label><label class="set"><span>Stars twinkle</span><input type="checkbox" data-b="twinkle" ${L.twinkle ? 'checked' : ''}></label><label class="set"><span>How solid the panels are</span><input type="range" min=".3" max=".95" step=".05" value="${L.glass}" data-n="glass"></label>
   ${native ? '' : `<h2>Classic Winamp skins</h2><p>Turns Europa into the little classic player. Any classic skin (a .wsz file) works.</p><div class="row gap"><select data-skin aria-label="Skin"><option value="">Europa’s own look</option><option value="*">Europa Classic</option></select>${S.web ? '' : '<button class="btn" data-a="skin">Add a skin</button><button class="btn" data-a="unskin" hidden>Delete</button>'}</div>`}
   <div data-more></div>`); b.append(d);
   const paintSkins = guard(async () => { if (native) return; const l = await api('skins'), s = $('[data-skin]', d); s.innerHTML = '<option value="">Europa’s own look</option><option value="*">Europa Classic</option>' + l.map(n => `<option>${esc(n)}</option>`).join(''); s.value = L.skin; const x = $('[data-a=unskin]', d); if (x) x.hidden = !L.skin || L.skin === '*'; }); paintSkins();
-  d.oninput = e => { const t = e.target; if (t.dataset.c) { L[t.dataset.c] = t.value; L.theme = 'own'; $$('.sw', d).forEach(x => x.classList.remove('on')); } else if (t.dataset.n) L[t.dataset.n] = +t.value; else if (t.dataset.b) { L[t.dataset.b] = t.checked; if (t.dataset.b === 'art') songChanged(); } else if (t.dataset.k) L[t.dataset.k] = t.value; else return; dress(); remember(); };
+  d.oninput = e => { const t = e.target; if (t.dataset.c) { L[t.dataset.c] = t.value; L.theme = 'own'; $$('.sw', d).forEach(x => x.classList.remove('on')); } else if (t.dataset.n) L[t.dataset.n] = +t.value; else if (t.dataset.b) { L[t.dataset.b] = t.checked; if (t.dataset.b === 'art' || t.dataset.b === 'plain') { songChanged(); popout(); if (native && t.dataset.b === 'plain' && S.queue.length) engine.relist(S.queue, S.i); } } else if (t.dataset.k) L[t.dataset.k] = t.value; else return; dress(); remember(); };
   $('[data-skin]', d)?.addEventListener('change', e => { L.skin = e.target.value; remember(); classic(); paintSkins(); });
   d.onclick = guard(async e => {
     const t = e.target.closest('button'); if (!t) return;
@@ -460,7 +460,7 @@ let paintSky, drawMoon, turn = .36, tip = .12, speed = 0, level = [], beat = 0, 
 function dress() {
   const L = S.look, r = document.documentElement.style, blend = (a, b, k) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - k) + parseInt(b.slice(i, i + 2), 16) * k).toString(16).padStart(2, '0')).join('');
   r.setProperty('--ice', L.ice); r.setProperty('--deep', L.deep); r.setProperty('--deep2', blend(L.deep, L.ice, .24)); r.setProperty('--deep3', blend(L.deep, L.ice, .46)); r.setProperty('--glass', L.glass);
-  native?.look(L.ice, L.deep); document.body.classList.toggle('art', L.art); paintSky({kind: L.sky, ice: L.ice, deep: L.deep, many: L.many, move: L.twinkle}); redraw = true;
+  native?.look(L.ice, L.deep); document.body.classList.toggle('art', L.art); document.body.classList.toggle('plain', L.plain); paintSky({kind: L.sky, ice: L.ice, deep: L.deep, many: L.many, move: L.twinkle}); redraw = true;
 }
 let redraw = true;
 function frame(t) {

@@ -121,3 +121,4 @@ textarea{font:inherit;color:inherit;width:100%;padding:10px 12px;border:0;border
 @media(max-width:560px){.song-row:has(.out) time{display:none}}
 .btn.lit{color:var(--ice);box-shadow:inset 0 0 0 1.5px var(--ice)}
 .boost #d-vol .run{stroke:#ffbf73}[data-bn]{font-weight:400;color:var(--ice);margin-left:6px}
+.plain .cover:not([data-e]),.plain .shot{background:#0b0b20 url(icon.png) center/cover no-repeat}.plain .shot{background-size:auto 86%}.plain .cover:not([data-e])>:is(img,svg),.plain .shot>:is(img,svg){display:none}

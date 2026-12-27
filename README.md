@@ -20,6 +20,7 @@ Europa is part of the [Solless solar system](https://auroradizon.github.io) of a
 - **CDs:** copy a CD to FLAC, WAV or MP3 with names and cover filled in, and burn music CDs that play in any CD player.
 - **Friends:** profiles with pictures and banners, shared playlists, and listening or watching together. The computers talk straight to each other.
 - **Music videos, podcasts, audiobooks and radio,** each with a place of its own.
+- **Hide pictures:** show the Europa logo instead of covers and other pictures, if you'd rather.
 - **Volume boost:** up to twice as loud as the file, with a limiter against crackling, for quiet songs and audiobooks.
 - **Last.fm:** what you play on any device can be added to your profile. Off until you connect it.
 
