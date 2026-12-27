@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-const appVersion = "1.1.3"
+const appVersion = "1.1.4"
 
 const firstPort = 47961 // the window's; other computers use sharePort
 

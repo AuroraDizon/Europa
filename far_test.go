@@ -344,8 +344,8 @@ func TestFriendsWithAnotherEuropa(t *testing.T) {
 	id := ls.Tracks[1].ID
 	var list Playlist
 	cs.do("POST", "playlists/save", Playlist{Name: "Of the server", Tracks: []string{id}}, &list)
-	s.videos.Videos = []video{{ID: "aaaaaaaaaaa", Title: "Ice", By: "Mara"}}
-	s.videos.Lists = []Playlist{{ID: "films", Name: "Films", Tracks: []string{"aaaaaaaaaaa"}}}
+	a.videos.Videos = []video{{ID: "aaaaaaaaaaa", Title: "Ice", By: "Mara"}}
+	a.videos.Lists = []Playlist{{ID: "films", Name: "Films", Tracks: []string{"aaaaaaaaaaa"}}}
 
 	if n := ca.do("POST", "far/connect", map[string]string{"url": s.friends.Me.Address, "code": s.share.newCode(true)}, nil); n != 200 {
 		t.Fatal(n)
@@ -369,7 +369,7 @@ func TestFriendsWithAnotherEuropa(t *testing.T) {
 	ca.do("POST", "friends/now", map[string]any{}, nil)
 	a.friends.lookAgain()
 	p := a.friends.mine(bID)
-	if len(p.Lists) != 2 || p.Lists[0].Items[0].Title != "Pwyll" || p.Lists[1].Items[0].ID != "aaaaaaaaaaa" || !p.Lists[1].To || len(p.Songs) != 1 || p.Songs[0].Title != "Pwyll" {
+	if len(p.Lists) != 2 || p.Lists[1].Items[0].Title != "Pwyll" || p.Lists[0].Items[0].ID != "aaaaaaaaaaa" || !p.Lists[0].To || len(p.Songs) != 1 || p.Songs[0].Title != "Pwyll" {
 		t.Fatalf("%+v", p)
 	}
 	if q := a.friends.mine("somebody"); len(q.Lists) != 1 {
@@ -453,5 +453,90 @@ func TestScanGivesWay(t *testing.T) {
 	close(last)
 	if !free(7, last) {
 		t.Error("the end of a scan waited")
+	}
+}
+
+// Videos, podcasts and radio belong to whoever sits here; places in audiobooks to the library.
+func TestWhatStaysHere(t *testing.T) {
+	b, bc, _ := start(t)
+	a, ac, _ := start(t)
+	srv := httptest.NewServer(http.HandlerFunc(b.share.serve))
+	defer srv.Close()
+	a.videos.Videos = []video{{ID: "aaaaaaaaaaa", Title: "Ice"}}
+	ac.do("POST", "progress", map[string]any{"id": "p_mine", "pos": 100, "len": 900}, nil)
+	ac.do("POST", "progress", map[string]any{"id": "bookhere", "pos": 1, "len": 900}, nil)
+	bc.do("POST", "progress", map[string]any{"id": "p_theirs", "pos": 5, "len": 900}, nil)
+	if s := ac.do("POST", "far/connect", map[string]string{"url": srv.URL, "code": b.share.newCode(true)}, nil); s != 200 {
+		t.Fatal(s)
+	}
+	var v videoFile
+	if ac.do("GET", "videos", nil, &v); len(v.Videos) != 1 {
+		t.Error("videos", v)
+	}
+	if ac.do("GET", "podcasts", nil, nil) != 200 || ac.do("GET", "radio", nil, nil) != 200 {
+		t.Error("podcasts or radio")
+	}
+	ac.do("POST", "progress", map[string]any{"id": "bookthere", "pos": 300, "len": 900}, nil)
+	ac.do("POST", "progress", map[string]any{"id": "p_mine", "pos": 200, "len": 900}, nil)
+	var all map[string]progress
+	ac.do("GET", "progress", nil, &all)
+	if all["p_mine"].Pos != 200 || all["bookthere"].Pos != 300 || all["bookhere"].Pos != 0 || b.pods.heard["p_mine"].Pos != 0 || a.pods.heard["bookthere"].Pos != 0 {
+		t.Errorf("%+v", all)
+	}
+	ac.do("POST", "progress", map[string]any{"clear": []string{"p_mine"}}, nil)
+	ac.do("POST", "progress", map[string]any{"clear": []string{"bookthere"}}, nil)
+	if len(a.pods.heard) != 1 || len(b.pods.heard) != 1 {
+		t.Error("not cleared", a.pods.heard, b.pods.heard)
+	}
+	for id, want := range map[string]bool{"p_x": true, "r_x": true, "abc": false, "l_x": false} {
+		if stays("audio", id) != want {
+			t.Error(id)
+		}
+	}
+	srv.CloseClientConnections()
+	srv.Close() // the podcasts go on without it
+	if s := ac.do("GET", "podcasts", nil, nil); s != 200 {
+		t.Error(s)
+	}
+}
+
+// A friend whose sharing is off can reach us, but we can't reach them: their profile comes all the same.
+func TestProfileOfAFriendWeCannotReach(t *testing.T) {
+	a, ca, _ := start(t)
+	b, cb, _ := start(t)
+	srv := httptest.NewServer(http.HandlerFunc(a.share.serve))
+	t.Cleanup(srv.Close)
+	a.share.mu.Lock()
+	a.share.On = true
+	a.share.mu.Unlock()
+	a.friends.mu.Lock()
+	a.friends.Me.Address, a.friends.Me.Name = srv.URL, "Wren"
+	a.friends.mu.Unlock()
+	b.friends.mu.Lock()
+	b.friends.Me.Name, b.friends.Me.About = "Theo", "Under the ice"
+	b.friends.mu.Unlock()
+	var pic bytes.Buffer
+	png.Encode(&pic, image.NewGray(image.Rect(0, 0, 900, 900)))
+	cb.do("POST", "friends/pic?what=avatar", pic.Bytes(), nil)
+	var link struct{ Link string }
+	ca.do("POST", "friends/invite", nil, &link)
+	if s := cb.do("POST", "friends/add", map[string]string{"link": link.Link}, nil); s != 200 {
+		t.Fatal(s)
+	}
+	id := b.friends.myID()
+	if n := len(a.friends.Friends[0].URLs); n != 0 {
+		t.Fatal("there is an address", n)
+	}
+	began := time.Now()
+	var p page
+	if s := ca.do("GET", "friends/page?id="+id, nil, &p); s != 200 || p.About != "Under the ice" || p.Avatar == "" {
+		t.Fatalf("%d %+v", s, p)
+	}
+	var jpg []byte
+	if s := ca.do("GET", "friends/pic?what=avatar&v="+p.Avatar+"&id="+id, nil, &jpg); s != 200 || len(jpg) == 0 {
+		t.Error("picture", s)
+	}
+	if d := time.Since(began); d > 5*time.Second {
+		t.Error("slow", d)
 	}
 }

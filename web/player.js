@@ -8,7 +8,7 @@ const live = id => /^r_/.test(id || '');
 
 export class WebEngine {
   constructor(tell) {
-    this.tell = tell; this.list = []; this.i = -1; this.mode = 'off'; this.vol = .8; this.gains = Array(10).fill(0); this.eqOn = false; this.pre = 0; this.bal = 0; this.bad = 0;
+    this.tell = tell; this.list = []; this.i = -1; this.mode = 'off'; this.vol = .8; this.gains = Array(10).fill(0); this.eqOn = false; this.pre = 0; this.bal = 0; this.more = 1; this.bad = 0;
     this.one = this.make(); this.two = this.make();
   }
   make() {
@@ -27,11 +27,17 @@ export class WebEngine {
     this.filters = BANDS.map((f, i) => { const b = c.createBiquadFilter(); b.type = i === 0 ? 'lowshelf' : i === 9 ? 'highshelf' : 'peaking'; b.frequency.value = f; b.Q.value = 1.1; return b; });
     for (const a of [this.one, this.two]) c.createMediaElementSource(a).connect(this.preGain);
     [this.preGain, ...this.filters, this.pan, this.look, this.gain, c.destination].reduce((x, y) => (x.connect(y), y));
+    // louder than the file: a limiter holds the highest peaks back, so that they don't crackle
+    this.up = c.createGain(); this.limit = c.createDynamicsCompressor(); for (const [k, v] of Object.entries({threshold: -2, knee: 0, ratio: 20, attack: .002, release: .15})) this.limit[k].value = v; this.up.connect(this.limit);
     this.tune();
   }
   tune() {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, on = this.eqOn, top = on ? Math.max(0, ...this.gains) : 0; // made softer by as much as it lifts, so that it can't distort
+    if (this.more > 1 !== !!this.upOn) { // only in the way when it's used
+      this.upOn = this.more > 1; if (this.upOn) { this.look.disconnect(); this.look.connect(this.up); this.limit.connect(this.gain); } else { this.limit.disconnect(); this.look.disconnect(); this.look.connect(this.gain); }
+    }
+    this.up.gain.setTargetAtTime(this.more, t, .03);
     this.filters.forEach((f, i) => f.gain.setTargetAtTime(on ? this.gains[i] : 0, t, .02));
     this.preGain.gain.setTargetAtTime(on ? 10 ** ((this.pre - top * .6) / 20) : 1, t, .02); this.gain.gain.setTargetAtTime(this.vol ** 2, t, .015); this.pan.pan.setTargetAtTime(this.bal, t, .02);
   }
@@ -69,6 +75,7 @@ export class WebEngine {
   repeat(m) { this.mode = m; this.next_ = null; }
   rate(v) { for (const a of [this.one, this.two]) a.playbackRate = a.defaultPlaybackRate = v; }
   volume(v) { this.vol = v; this.tune(); }
+  boost(v) { this.more = Math.max(1, Math.min(2, +v || 1)); this.tune(); }
   balance(v) { this.bal = v; this.tune(); }
   eq(on, gains, pre = 0) { this.eqOn = on; this.gains = gains; this.pre = pre; this.tune(); }
   get playing() { return !this.one.paused && !this.one.ended; }
@@ -95,7 +102,7 @@ export class AppEngine {
   relist(l, i) { this.i = i; native.changeQueue(this.songs(l), i); }
   play() { native.play(); } pause() { native.pause(); } stop() { native.pause(); native.seek(0); } go(i) { native.go(i); }
   seek(t) { this.s.pos = t; this.s.at = performance.now(); native.seek(Math.round(t * 1000)); }
-  repeat(m) { native.repeat(m); } volume() { } balance() { } rate(v) { native.speed(v); } eq(on, g) { native.eq(on, JSON.stringify(g)); }
+  repeat(m) { native.repeat(m); } volume() { } boost(v) { native.boost(Math.max(1, Math.min(2, +v || 1))); } balance() { } rate(v) { native.speed(v); } eq(on, g) { native.eq(on, JSON.stringify(g)); }
   get playing() { return this.s.playing; } get length() { return this.s.len; }
   get time() { return this.s.playing && this.s.ready ? Math.min(this.s.len || 1e9, this.s.pos + (performance.now() - this.s.at) / 1000) : this.s.pos; }
   bars() { return null; } wave() { return null; }

@@ -55,7 +55,7 @@ async function invite() {
   if (!d.sharing) { if (!await U.ask('Turn on sharing?', 'Your friend’s Europa needs a way to reach yours. This is the same switch as under Phone; nobody gets in without a link or a code from you.', {yes: 'Turn on'})) return; await U.post('friends/sharing'); await load(); }
   if (!await welcome(true)) return;
   const {link} = await U.post('friends/invite'); await navigator.clipboard.writeText(link).catch(() => { }); paint();
-  await U.ask('Send this link to your friend', 'It’s copied already. It works once, for a week, and only for one friend. Don’t put it anywhere public. The two computers need a way to each other: at home that’s there already; otherwise use Tailscale and share your computer with your friend there.', {value: link, yes: 'Done', plain: true, long: true});
+  await U.ask('Send this link to your friend', 'It’s copied already. It works once, for a week, and only for one friend. Don’t put it anywhere public. On the same network that’s all.\n\nIs your friend somewhere else? Then you both need Tailscale, and you have to let them in once: open login.tailscale.com/admin/machines, press ••• next to this computer, choose Share, and send your friend that link first.', {value: link, yes: 'Done', plain: true, long: true});
 }
 
 function show(again) {

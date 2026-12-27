@@ -83,13 +83,13 @@ const farOwn = "l_" // starts the names of this computer's own songs while anoth
 
 // What stays with this program while it's connected.
 var ownThings = map[string]bool{"GET settings": true, "POST settings": true, "GET live": true, "GET opened": true, "POST popout": true, "POST autostart": true, "POST quit": true, "POST report": true,
-	"POST videos/open": true, "POST lastfm/page": true, "GET skins": true, "GET skin": true, "POST skins/add": true, "POST skins/delete": true, "GET update": true, "POST update/look": true, "POST update/now": true}
+	"POST lastfm/page": true, "GET skins": true, "GET skin": true, "POST skins/add": true, "POST skins/delete": true, "GET update": true, "POST update/look": true, "POST update/now": true}
 
 // What the window is told by this program itself; the rest is about this computer's music, which isn't shown.
-var ownEvents = map[string]bool{"update": true, "bye": true, "quit": true, "do": true, "opened": true, "far": true, "friends": true, "friend": true}
+var ownEvents = map[string]bool{"update": true, "bye": true, "quit": true, "do": true, "opened": true, "far": true, "friends": true, "friend": true, "videos": true, "podcasts": true, "radio": true}
 
 // What the other Europa's window would be told, and ours too.
-var farEvents = map[string]bool{"scan": true, "playlists": true, "videos": true, "podcasts": true, "radio": true, "share": true, "lastfm": true, "played": true}
+var farEvents = map[string]bool{"scan": true, "playlists": true, "share": true, "lastfm": true, "played": true}
 
 // What belongs to one library, and is kept apart for each. The other settings are the same for both.
 var farSettings = []string{"queue", "base", "i", "at", "ctx"}
@@ -133,13 +133,17 @@ func (f *Far) api(w http.ResponseWriter, r *http.Request, what string) bool {
 		return true
 	}
 	c := f.now()
-	if c.URL == "" || ownThings[r.Method+" "+what] || what == "friends" || strings.HasPrefix(what, "friends/") {
+	if c.URL == "" || ownThings[r.Method+" "+what] || stays(what, r.URL.Query().Get("id")) {
 		return false
 	}
 	if q := r.URL.Query(); r.Method == "GET" && (what == "audio" || what == "cover") && strings.HasPrefix(q.Get("id"), farOwn) {
 		q.Set("id", strings.TrimPrefix(q.Get("id"), farOwn))
 		r.URL.RawQuery = q.Encode()
 		return false
+	}
+	if what == "progress" { // where we are in a podcast is kept here, and in an audiobook over there
+		f.progress(w, r, c)
+		return true
 	}
 	if strings.HasPrefix(what, "disc/") || what == "show" {
 		fail(w, 409, "This works with this computer's own music. Go back to it first, in Settings.")
@@ -157,6 +161,56 @@ func (f *Far) free() error {
 		return errors.New("A CD is being copied or burned. Wait for it first.")
 	}
 	return nil
+}
+
+// stays says what belongs to whoever sits here, whichever music is shown: friends, videos, podcasts and radio.
+func stays(what, id string) bool {
+	first, _, _ := strings.Cut(what, "/")
+	switch first {
+	case "friends", "videos", "thumb", "podcasts", "radio":
+		return true
+	case "audio", "cover":
+		return strings.HasPrefix(id, "p_") || strings.HasPrefix(id, "r_")
+	}
+	return false
+}
+
+func (f *Far) progress(w http.ResponseWriter, r *http.Request, c connection) {
+	if r.Method == "GET" {
+		all := map[string]json.RawMessage{}
+		if err := f.call("GET", "progress", nil, &all); err != nil {
+			fail(w, 503, err.Error())
+			return
+		}
+		p := f.app.pods
+		p.mu.Lock()
+		b, _ := json.Marshal(p.heard)
+		p.mu.Unlock()
+		own := map[string]json.RawMessage{}
+		json.Unmarshal(b, &own)
+		for k, v := range own {
+			if strings.HasPrefix(k, "p_") {
+				all[k] = v
+			}
+		}
+		reply(w, 200, all)
+		return
+	}
+	b, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+	var ask struct {
+		ID    string
+		Clear []string
+	}
+	if err != nil || json.Unmarshal(b, &ask) != nil {
+		fail(w, 400, "Europa didn't understand that.")
+		return
+	}
+	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
+	if strings.HasPrefix(ask.ID, "p_") || len(ask.Clear) > 0 && strings.HasPrefix(ask.Clear[0], "p_") {
+		f.app.pods.api(w, r, "progress")
+		return
+	}
+	f.pass(w, r, c, "progress")
 }
 
 func farAddress(s string) (string, error) {
@@ -357,7 +411,7 @@ func (f *Far) hear(from io.Reader, stop func()) {
 			name = s
 		} else if s, ok := strings.CutPrefix(in.Text(), "data: "); ok && farEvents[name] && json.Valid([]byte(s)) {
 			f.app.send(event{name, json.RawMessage(s)})
-			if name == "playlists" || name == "videos" {
+			if name == "playlists" {
 				go f.app.friends.lookAgain()
 			}
 			name = ""

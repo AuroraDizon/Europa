@@ -63,7 +63,7 @@ export function dial(svg, act) {
   const face = (k, pic, name, on) => { const g = $(k); if (pic) g.querySelector('.g').innerHTML = ICONS[pic]; if (name) { g.setAttribute('aria-label', name); g.querySelector('title').textContent = name; } if (on !== undefined) { g.classList.toggle('on', on); g.setAttribute('aria-pressed', on); } };
   show(0);
   return {
-    song(t, who) { fit($('title'), t); fit($('artist'), who); }, face,
+    boost(on) { svg.classList.toggle('boost', on); }, song(t, who) { fit($('title'), t); fit($('artist'), who); }, face,
     time(now, l, live) { len = l; $('seek').setAttribute('aria-valuemax', Math.round(l)); $('seek').setAttribute('aria-valuenow', Math.round(now)); $('seek').setAttribute('aria-valuetext', clock(now) + ' of ' + clock(l)); if (held !== null) return; show(l ? now / l : 0); $('now').textContent = clock(now); $('end').textContent = live ? 'Live' : clock(l); },
     volume(v, mute) { volume = v; const a = 17 - 36 * v; $('volrun').setAttribute('d', v > .005 ? arc(17, a, 272, true) : ''); const [x, y] = at(a, 272); $('volknob').setAttribute('cx', x); $('volknob').setAttribute('cy', y); $('volhit').setAttribute('aria-valuenow', Math.round(v * 100)); face('mute', mute || !v ? 'mute' : 'loud', mute ? 'Sound on' : 'Mute'); svg.classList.toggle('muted', mute); },
   };

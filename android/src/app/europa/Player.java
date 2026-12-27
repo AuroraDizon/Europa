@@ -5,6 +5,7 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.media.*;
 import android.media.audiofx.Equalizer;
+import android.media.audiofx.LoudnessEnhancer;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.Uri;
@@ -24,13 +25,13 @@ final class Player {
     final Context c; final Handler main = new Handler(Looper.getMainLooper()); final ExecutorService net = Executors.newSingleThreadExecutor();
     final MediaSession session; private final AudioManager audio; private final int sound; private final AudioFocusRequest focus; private final WifiManager.WifiLock wifi;
     Watcher watcher; private MediaPlayer now, next; private boolean ready, nextReady, wanted, resume; private int nextAt = -1, failed, from, retries;
-    private JSONArray queue = new JSONArray(); int i = -1; private String repeat = "off"; private Equalizer eq; private boolean eqOn; private JSONArray gains = new JSONArray();
+    private JSONArray queue = new JSONArray(); int i = -1; private String repeat = "off"; private Equalizer eq; private LoudnessEnhancer up; private boolean eqOn; private JSONArray gains = new JSONArray();
     String air = ""; private boolean shuffle; private JSONArray base = new JSONArray(); private int drawn;
     Bitmap art; private String artOf = "";
     private long began, heard, last = -1; private boolean told;
 
     private Player(Context c) {
-        this.c = c; audio = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE); sound = audio.generateAudioSessionId();
+        this.c = c; audio = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE); sound = audio.generateAudioSessionId(); boost(Net.prefs(c).getFloat("boost", 1));
         wifi = ((WifiManager) c.getSystemService(Context.WIFI_SERVICE)).createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "europa:music"); wifi.setReferenceCounted(false);
         session = new MediaSession(c, "Europa");
         session.setCallback(new MediaSession.Callback() {
@@ -129,6 +130,11 @@ final class Player {
         } catch (JSONException ignored) { }
     }
     private void told() { keep(); if (watcher != null) try { watcher.state(state(true).put("kind", "order").put("shuffle", shuffle).put("repeat", repeat).put("base", base)); } catch (JSONException ignored) { } tell(); }
+    /** Louder than the files are: 1 is off, 2 is twice. Android holds the highest peaks back itself. Not every phone can. */
+    void boost(double v) {
+        v = Math.max(1, Math.min(2, v)); Net.prefs(c).edit().putFloat("boost", (float) v).apply();
+        try { if (up == null) { if (v <= 1) return; up = new LoudnessEnhancer(sound); } up.setTargetGain((int) Math.round(2000 * Math.log10(v))); up.setEnabled(v > 1); } catch (RuntimeException e) { up = null; }
+    }
     void eq(boolean on, JSONArray g) {
         eqOn = on; gains = g; try { if (eq == null) { if (!on) return; eq = new Equalizer(0, sound); } short[] r = eq.getBandLevelRange(); int[] hz = {60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000};
             for (short b = 0; b < eq.getNumberOfBands(); b++) { double f = Math.log(eq.getCenterFreq(b) / 1000.), v = gains.optDouble(9, 0); for (int k = 0; k < 9; k++) { double lo = Math.log(hz[k]), hi = Math.log(hz[k + 1]); if (f <= lo) { v = gains.optDouble(k, 0); break; } if (f < hi) { double t = (f - lo) / (hi - lo); v = gains.optDouble(k, 0) * (1 - t) + gains.optDouble(k + 1, 0) * t; break; } } eq.setBandLevel(b, (short) Math.max(r[0], Math.min(r[1], v * 100))); }

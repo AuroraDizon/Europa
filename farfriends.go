@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -25,7 +24,7 @@ type farList struct {
 	From string `json:"from"` // that Europa's address
 }
 
-// recent is something played from another Europa; what's played from here is in played.json.
+// recent is a song played from another Europa; what's played from here is in played.json.
 type recent struct {
 	Kind string `json:"kind"`
 	item
@@ -78,12 +77,8 @@ func (f *Friends) lookAgain() {
 		return
 	}
 	var music []Playlist
-	var films videoFile
 	var songs []*Track
 	err := f.app.far.call("GET", "playlists", nil, &music)
-	if err == nil {
-		err = f.app.far.call("GET", "videos", nil, &films)
-	}
 	music = slices.DeleteFunc(music, func(p Playlist) bool { return !want["music:"+p.ID] })
 	if err == nil && len(music) > 0 {
 		songs, err = f.app.far.songs()
@@ -101,18 +96,6 @@ func (f *Friends) lookAgain() {
 		for _, id := range p.Tracks {
 			if t := by[id]; t != nil {
 				l.Items = append(l.Items, item{Title: t.Title, By: t.by(), Len: t.Length})
-			}
-		}
-		found = append(found, l)
-	}
-	for _, p := range films.Lists {
-		if !want["video:"+p.ID] {
-			continue
-		}
-		l := farList{sharedList{ID: p.ID, Kind: "video", Name: p.Name, Items: []item{}}, at}
-		for _, id := range p.Tracks {
-			if i := slices.IndexFunc(films.Videos, func(x video) bool { return x.ID == id }); i >= 0 {
-				l.Items = append(l.Items, item{ID: id, Title: films.Videos[i].Title, By: films.Videos[i].By})
 			}
 		}
 		found = append(found, l)
@@ -135,35 +118,6 @@ func (f *Friends) lookAgain() {
 func (f *Friends) takeFar(l sharedList, out takenList) (takenList, error) {
 	n := Playlist{Name: clip(l.Name, 200), Tracks: []string{}}
 	far := f.app.far
-	if l.Kind == "video" {
-		var wg sync.WaitGroup
-		ok, line := make([]bool, len(l.Items)), make(chan int)
-		for range 6 {
-			wg.Go(func() {
-				for i := range line {
-					ok[i] = far.call("POST", "videos/add", map[string]string{"url": "https://www.youtube.com/watch?v=" + l.Items[i].ID}, nil) == nil
-				}
-			})
-		}
-		for i, x := range l.Items {
-			if videoID.MatchString(x.ID) {
-				line <- i
-			}
-		}
-		close(line)
-		wg.Wait()
-		for i, x := range l.Items {
-			if ok[i] {
-				n.Tracks = append(n.Tracks, x.ID)
-			}
-		}
-		if out.Have, out.Missing = len(n.Tracks), len(l.Items)-len(n.Tracks); out.Have == 0 {
-			return out, errors.New("None of these videos could be added.")
-		}
-		err := far.call("POST", "videos/list", n, &n)
-		out.ID = n.ID
-		return out, err
-	}
 	songs, err := far.songs()
 	if err != nil {
 		return out, err

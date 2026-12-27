@@ -45,9 +45,7 @@ func (a *App) popPicture(s popState) image.Image {
 	var b []byte
 	if own := strings.TrimPrefix(s.Song, farOwn); own != s.Song {
 		b, _ = a.lib.cover(own, true)
-	} else if a.far.now().URL != "" && s.Video != "" {
-		b = a.far.get("thumb?id=" + url.QueryEscape(s.Video))
-	} else if a.far.now().URL != "" && s.Song != "" {
+	} else if a.far.now().URL != "" && s.Song != "" && s.Video == "" && !stays("cover", s.Song) {
 		b = a.far.get("cover?s=small&id=" + url.QueryEscape(s.Song))
 	} else if s.Video != "" {
 		b = a.videos.picture(s.Video)

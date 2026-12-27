@@ -119,7 +119,9 @@ type talk struct {
 	Wait  bool     `json:"wait,omitempty"`
 	Want  string   `json:"want,omitempty"` // "page", "avatar" or "banner"
 	Give  []byte   `json:"give,omitempty"`
-	Code  string   `json:"code,omitempty"` // from the link, the first time
+	Gave  string   `json:"gave,omitempty"`  // what Give is, when it wasn't asked for in the same breath
+	Gives bool     `json:"gives,omitempty"` // this Europa also gives when it's asked in an answer
+	Code  string   `json:"code,omitempty"`  // from the link, the first time
 	Leave bool     `json:"leave,omitempty"`
 }
 
@@ -133,6 +135,9 @@ type line struct { // to one friend; not kept
 	now    *nowOn
 	open   map[string]bool // songs they may listen to with us
 	cancel chan struct{}
+	gives  bool
+	asks   []string // what we want, from a friend who can reach us while we can't reach them
+	gifts  map[string][]chan []byte
 }
 
 type Friends struct {
@@ -372,7 +377,7 @@ func (t Track) by() string {
 func (f *Friends) base(to string) talk {
 	b, _ := json.Marshal(f.mine(to))
 	h := sha256.Sum256(b)
-	t := talk{At: time.Now().UnixMilli(), Name: f.name(), URLs: f.urls(), Rev: hex.EncodeToString(h[:6])}
+	t := talk{At: time.Now().UnixMilli(), Name: f.name(), Gives: true, URLs: f.urls(), Rev: hex.EncodeToString(h[:6])}
 	f.mu.Lock()
 	if n := f.on; n != nil && time.Now().Before(n.until) && !(n.Kind == "music" && f.Me.HideMusic) && !(n.Kind == "video" && f.Me.HideVideos) {
 		t.Now = n
@@ -485,8 +490,13 @@ func (f *Friends) listen(id string, l *line) {
 	for {
 		t := f.base(id)
 		t.Wait = true
-		if _, err := f.reach(id, t); err == nil {
+		if got, err := f.reach(id, t); err == nil {
 			pause = 100 * time.Millisecond
+			if b := f.gift(id, got.Want); got.Want != "" {
+				t := f.base(id)
+				t.Gave, t.Give = got.Want, b
+				f.reach(id, t)
+			}
 		} else {
 			pause = min(pause*2+time.Second, 40*time.Second)
 		}
@@ -514,7 +524,13 @@ func (f *Friends) took(id string, t talk) {
 	}
 	x := f.Friends[i]
 	changed := !f.online(l) || l.rev != t.Rev || (l.now == nil) != (t.Now == nil) || l.now != nil && l.now.Title != t.Now.Title || x.Name != t.Name
-	l.heard, l.rev, l.now = time.Now(), t.Rev, t.Now
+	l.heard, l.rev, l.now, l.gives = time.Now(), t.Rev, t.Now, t.Gives
+	if t.Gave != "" {
+		for _, c := range l.gifts[t.Gave] {
+			c <- t.Give
+		}
+		delete(l.gifts, t.Gave)
+	}
 	moved := t.Name != "" && x.Name != clip(t.Name, 40) || len(t.URLs) > 0 && !slices.Equal(x.URLs, t.URLs)
 	if t.Name != "" {
 		x.Name = clip(t.Name, 40)
@@ -601,7 +617,7 @@ func (f *Friends) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var s sealed
-	if r.URL.Path != "/friend/talk" || r.Method != "POST" || json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&s) != nil {
+	if r.URL.Path != "/friend/talk" || r.Method != "POST" || json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&s) != nil {
 		w.WriteHeader(404)
 		return
 	}
@@ -640,7 +656,7 @@ func (f *Friends) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if t.Wait {
 		f.mu.Lock()
-		empty := len(l.out) == 0
+		empty := len(l.out) == 0 && len(l.asks) == 0
 		f.mu.Unlock()
 		if empty {
 			select {
@@ -662,14 +678,12 @@ func (f *Friends) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		l.out = nil
+		if len(l.asks) > 0 {
+			a.Want, l.asks = l.asks[0], l.asks[1:]
+		}
 		f.mu.Unlock()
 	}
-	switch t.Want {
-	case "page":
-		a.Give, _ = json.Marshal(f.mine(id))
-	case "avatar", "banner":
-		a.Give, _ = os.ReadFile(f.picture(t.Want))
-	}
+	a.Give = f.gift(id, t.Want)
 	w.Header().Set("Content-Type", "application/json")
 	w.Write(f.seal(key, a))
 }
@@ -679,6 +693,48 @@ func (f *Friends) picture(what string) string {
 }
 
 // fetch gets a friend's page or picture, or the last one we saw.
+// gift is what a friend may ask for.
+func (f *Friends) gift(id, what string) (b []byte) {
+	switch what {
+	case "page":
+		b, _ = json.Marshal(f.mine(id))
+	case "avatar", "banner":
+		b, _ = os.ReadFile(f.picture(what))
+	}
+	return
+}
+
+// askBack asks a friend whose Europa we can't reach, in our answer the next time theirs reaches us.
+func (f *Friends) askBack(id, what string) []byte {
+	c := make(chan []byte, 1)
+	f.mu.Lock()
+	l := f.lines[id]
+	if l == nil || !l.gives || !f.online(l) {
+		f.mu.Unlock()
+		return nil
+	}
+	if l.gifts == nil {
+		l.gifts = map[string][]chan []byte{}
+	}
+	if l.gifts[what] = append(l.gifts[what], c); !slices.Contains(l.asks, what) {
+		l.asks = append(l.asks, what)
+	}
+	select {
+	case l.news <- struct{}{}:
+	default:
+	}
+	f.mu.Unlock()
+	select {
+	case b := <-c:
+		return b
+	case <-time.After(12 * time.Second):
+	}
+	f.mu.Lock()
+	l.gifts[what] = slices.DeleteFunc(l.gifts[what], func(x chan []byte) bool { return x == c })
+	f.mu.Unlock()
+	return nil
+}
+
 func (f *Friends) fetch(id, what, version string) []byte {
 	k := id + "/" + what
 	f.mu.Lock()
@@ -690,7 +746,11 @@ func (f *Friends) fetch(id, what, version string) []byte {
 	kept := filepath.Join(f.app.dir, "friends", id+"-"+what)
 	t := f.base(id)
 	t.Want = what
-	if got, err := f.reach(id, t); err == nil && len(got.Give) > 0 {
+	got, err := f.reach(id, t)
+	if err != nil {
+		got.Give = f.askBack(id, what)
+	}
+	if len(got.Give) > 0 {
 		if os.MkdirAll(filepath.Dir(kept), 0o700) == nil {
 			swapIn(kept, got.Give)
 		}
@@ -932,7 +992,7 @@ func (f *Friends) accept(s string) (string, error) {
 	if refused {
 		return "", errors.New("That link was used already, or it's older than a week. Ask for a new one.")
 	}
-	return "", errors.New("Your friend's Europa can't be reached. It has to be open, and the two computers need a way to each other, such as Tailscale. If it doesn't work, try it the other way round: send them a link of yours.")
+	return "", errors.New("Your friend's Europa can't be reached. It has to be open, and your computer needs a way to theirs. With Tailscale it isn't enough that you both have it: your friend also has to share their computer with you, on Tailscale's page under Machines. Or try it the other way round: share your computer with them, and send them a link of yours.")
 }
 
 // ---- for our own window and phones
@@ -1239,9 +1299,6 @@ func (f *Friends) takeList(id, list string) (out takenList, err error) {
 	}
 	l := p.Lists[i]
 	out = takenList{Kind: l.Kind, Name: l.Name}
-	if f.app.far.now().URL != "" {
-		return f.takeFar(l, out)
-	}
 	if l.Kind == "video" {
 		v := f.app.videos
 		v.mu.Lock()
@@ -1259,6 +1316,9 @@ func (f *Friends) takeList(id, list string) (out takenList, err error) {
 		v.Lists = append(v.Lists, n)
 		out.ID, out.Have = n.ID, len(n.Tracks)
 		return out, v.keep()
+	}
+	if f.app.far.now().URL != "" {
+		return f.takeFar(l, out)
 	}
 	lib := f.app.lib
 	lib.mu.Lock()
