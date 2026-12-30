@@ -133,6 +133,7 @@ Make the code with `--pair-own`, or on a computer with a window under **Phone** 
 
 Your own devices can share one Europa, such as a server that's always on. After connecting, choose **Use it for everything** in Settings: your name, friends, podcasts, radio stations and videos then live there, and are the same on every computer and phone of yours. A phone does this by itself when it scans a code for your own devices.
 
+- Only do this with a computer of your own. It has to make the code itself, and a name or friends that are already there are never replaced.
 - The first computer brings its name and friends along, and your friends notice nothing. That computer keeps passing on what they send to its old address, so leave sharing on there for a while.
 - Each device keeps a copy, so podcasts and radio also play while the home can't be reached. The friends list can then be looked at.
 - Whoever has a code for your own devices can do everything there. A lost phone can be removed under **Phone** › *Connected devices*.
@@ -150,7 +151,7 @@ Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) 
 Go 1.27 or newer. In PowerShell set `$env:GOOS` and so on instead of writing them in front.
 
 ```sh
-python tools/winres.py europa.ico 1.3.0
+python tools/winres.py europa.ico 1.3.1
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o dist/Europa.exe .
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa-linux .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/europa-arm64 .
@@ -159,7 +160,7 @@ go test .
 
 Android: see the top of `android/build.sh`. The app carries this same program for the phone's processor (`phone.go`), and starts it itself. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
 
-Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.3.0 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
+Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.3.1 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
 
 ## Reporting problems
 

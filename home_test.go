@@ -208,3 +208,34 @@ func TestOneHome(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// Someone else's computer can't be taken over, and one that has a name and friends keeps them.
+func TestSomeoneElsesHome(t *testing.T) {
+	me, cme, _ := start(t)
+	other, _, _ := start(t)
+	me.friends.Me.Name, other.friends.Me.Name = "Wren", "Theo"
+	srv := httptest.NewServer(http.HandlerFunc(other.share.serve))
+	t.Cleanup(func() { srv.CloseClientConnections(); srv.Close() })
+	was := other.friends.myID()
+	connect := func(code string) {
+		t.Helper()
+		if s := cme.do("POST", "far/connect", map[string]string{"url": srv.URL, "code": code}, nil); s != 200 {
+			t.Fatal(s)
+		}
+	}
+	connect(other.share.codeFor(true, false)) // as computers were connected before 1.3.1
+	var c struct{ Code string }
+	cme.do("POST", "share/code?full=1", nil, &c)
+	for i := range 2 {
+		if s := cme.do("POST", "far/everything", nil, nil); s != 400 || me.friends.Me.Name != "Wren" || me.far.home().URL != "" {
+			t.Fatal("took a computer that didn't agree", s)
+		}
+		if i == 0 {
+			connect(c.Code) // a code it made there by itself doesn't help
+		}
+	}
+	connect(other.share.newCode(true))
+	if s := cme.do("POST", "far/everything", nil, nil); s != 200 || other.friends.myID() != was || other.friends.Me.Name != "Theo" {
+		t.Error("the name that was there is gone", s, other.friends.Me.Name)
+	}
+}

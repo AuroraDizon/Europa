@@ -145,7 +145,7 @@ func (f *Far) api(w http.ResponseWriter, r *http.Request, what string) bool {
 		l.mu.Lock()
 		own := len(l.Friends)
 		l.mu.Unlock()
-		reply(w, 200, map[string]any{"home": h.Home, "friends": h.Friends, "own": own})
+		reply(w, 200, map[string]any{"home": h.Home, "friends": h.Friends, "owner": h.Owner, "own": own})
 		return true
 	case "POST far/everything":
 		done(w, f.everything(f.known(), true))

@@ -504,7 +504,7 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		}
 		reply(w, 200, a.share.state())
 	case "POST share/code":
-		reply(w, 200, map[string]string{"code": a.share.newCode(q.Get("full") == "1")})
+		reply(w, 200, map[string]string{"code": a.share.codeFor(q.Get("full") == "1", !fromFar(r) || r.Context().Value(farKey{}) == true)})
 	case "GET share/qr":
 		a.share.picture(w, q.Get("url"))
 	case "POST share/remove":

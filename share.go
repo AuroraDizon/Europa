@@ -30,6 +30,7 @@ type device struct {
 	Key  string    `json:"key"` // its fingerprint, not the key itself
 	Seen time.Time `json:"seen"`
 	Full bool      `json:"full,omitempty"` // another computer's Europa, which may also change things
+	Own  bool      `json:"own,omitempty"`  // of the same person: that was said on this computer itself, or by a device that's theirs
 }
 
 type place struct {
@@ -53,6 +54,7 @@ type Share struct {
 	problem string
 	code    string
 	full    bool // what the code is for
+	own     bool
 	until   time.Time
 	tries   int
 }
@@ -179,7 +181,9 @@ func places(port int) []place {
 const codeLetters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789" // without the ones that look alike
 
 // newCode makes a code; a full one is for another computer's Europa, which may then also change things.
-func (s *Share) newCode(full bool) string {
+func (s *Share) newCode(full bool) string { return s.codeFor(full, full) }
+
+func (s *Share) codeFor(full, own bool) string {
 	var b strings.Builder
 	for i, c := range []byte(newID(5)) { // 8 letters of base32: a-z and 2-7
 		if i == 4 {
@@ -191,6 +195,7 @@ func (s *Share) newCode(full bool) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.code, s.until, s.tries, s.full = b.String(), time.Now().Add(10*time.Minute), 0, full
+	s.own = own
 	return s.code
 }
 
@@ -241,7 +246,7 @@ func (s *Share) pair(code, name string, browser bool) (string, bool, error) {
 		name = string(r[:60])
 	}
 	key := newID(32)
-	s.Devices = append(s.Devices, device{newID(6), name, fingerprint(key), time.Now(), s.full})
+	s.Devices = append(s.Devices, device{newID(6), name, fingerprint(key), time.Now(), s.full, s.full && s.own})
 	if err := save(s.app.dir, "sharing", s.kept); err != nil {
 		return "", false, errors.New("Europa couldn't save this device. " + err.Error())
 	}
@@ -256,7 +261,7 @@ func (s *Share) remove(id string) {
 	save(s.app.dir, "sharing", s.kept)
 }
 
-func (s *Share) knows(key string) (known, full bool) {
+func (s *Share) knows(key string) (known, full, own bool) {
 	if key == "" {
 		return
 	}
@@ -269,7 +274,7 @@ func (s *Share) knows(key string) (known, full bool) {
 				d.Seen = time.Now()
 				save(s.app.dir, "sharing", s.kept)
 			}
-			return true, d.Full
+			return true, d.Full, d.Full && d.Own
 		}
 	}
 	return
@@ -326,7 +331,7 @@ func (s *Share) serve(w http.ResponseWriter, r *http.Request) {
 			key = c.Value
 		}
 	}
-	known, full := s.knows(key)
+	known, full, own := s.knows(key)
 	if !known {
 		fail(w, 401, "This device isn't connected to Europa.")
 		return
@@ -335,14 +340,18 @@ func (s *Share) serve(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]any{"remote": true, "version": appVersion})
 		return
 	}
-	if full && isApp && (what == "me" || strings.HasPrefix(what, "me/")) && s.app.homeAPI(w, r, what) {
+	if full && !own && isApp && (what == "me" || strings.HasPrefix(what, "me/")) {
+		fail(w, 403, "That Europa hasn't said that this device belongs to the same person. If it's yours, make a new code for your own devices on that computer itself, and connect again.")
 		return
 	}
-	if first, _, _ := strings.Cut(what, "/"); full && isApp && first == "friends" && !strings.HasPrefix(what, "friends/mirror") && s.app.friends.ownFriends(w, r, what) {
+	if own && isApp && (what == "me" || strings.HasPrefix(what, "me/")) && s.app.homeAPI(w, r, what) {
+		return
+	}
+	if first, _, _ := strings.Cut(what, "/"); own && isApp && first == "friends" && !strings.HasPrefix(what, "friends/mirror") && s.app.friends.ownFriends(w, r, what) {
 		return
 	}
 	if full && isApp && fullThings[r.Method+" "+what] {
-		r = r.WithContext(context.WithValue(r.Context(), farKey{}, true))
+		r = r.WithContext(context.WithValue(r.Context(), farKey{}, own))
 		if what == "live" {
 			s.app.live(w, r, s.app.lines)
 			return

@@ -57,6 +57,7 @@ type homeFacts struct {
 	Home    bool   `json:"home"` // a computer's friends moved in already
 	Friends int    `json:"friends"`
 	Pub     []byte `json:"pub"`
+	Owner   string `json:"owner"` // the name its friends know
 }
 
 func (a *App) belongings() belongings {
@@ -137,7 +138,7 @@ func (a *App) homeAPI(w http.ResponseWriter, r *http.Request, what string) bool 
 		f := a.friends
 		name, _ := os.Hostname()
 		f.mu.Lock()
-		o := homeFacts{appVersion, name, f.Home, len(f.Friends), f.priv.PublicKey().Bytes()}
+		o := homeFacts{appVersion, name, f.Home, len(f.Friends), f.priv.PublicKey().Bytes(), f.Me.Name}
 		f.mu.Unlock()
 		reply(w, 200, o)
 	case "GET me/copy":
@@ -256,8 +257,8 @@ func box(id identity, to []byte) (*sealed, error) {
 	return s, err
 }
 
-// moveIn makes this Europa the one a computer's friends know. Only the first computer brings its friends; the
-// list that was here before is kept in a file.
+// moveIn makes this Europa the one a computer's friends know, but only when nobody lives here yet: a name or
+// friends that are here are never replaced.
 func (f *Friends) moveIn(s sealed) (bool, error) {
 	key, err := boxKey(f.priv, s.Pub)
 	if err != nil || len(s.Nonce) != 12 {
@@ -273,7 +274,7 @@ func (f *Friends) moveIn(s sealed) (bool, error) {
 		return false, errors.New("It arrived damaged.")
 	}
 	f.mu.Lock()
-	home, same := f.Home, bytes.Equal(f.Key, id.File.Key)
+	home, same := f.Home || len(f.Friends) > 0 || f.Me.Name != "", bytes.Equal(f.Key, id.File.Key)
 	f.mu.Unlock()
 	if home || same {
 		return same, nil
@@ -379,10 +380,7 @@ func (f *Far) everything(c connection, friends bool) error {
 		return err
 	}
 	b := f.app.belongings()
-	f.app.friends.mu.Lock()
-	own := len(f.app.friends.Friends)
-	f.app.friends.mu.Unlock()
-	if friends && (own > 0 || h.Friends == 0) { // an empty list never pushes out one with friends
+	if friends && !h.Home && h.Friends == 0 && h.Owner == "" { // whoever lives there already stays
 		if b.Me, err = box(f.app.friends.pack(), h.Pub); err != nil {
 			return err
 		}

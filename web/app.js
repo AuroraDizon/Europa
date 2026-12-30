@@ -571,8 +571,8 @@ const linkOf = s => /^\s*(https?:\/\/[\w.:[\]-]+)\/?#([A-Za-z0-9]{4}-?[A-Za-z0-9
 const splitLink = f => { f.url.addEventListener('input', () => { const m = linkOf(f.url.value); if (m) { f.url.value = m[1]; f.code.value = m[2]; } }); };
 /** Makes the connected Europa the home of everything that's personal. */
 async function useForAll() {
-  const n = farName(), h = await api('far/home'), lost = h.home ? h.own : h.own ? h.friends : 0;
-  if (!await ask(`Use ${n} for everything?`, `Your name, friends, podcasts, radio stations and videos then live on ${n}, and are the same on all your own devices. What you have on this computer goes along.${lost ? h.home ? `\n\nThe friends of another computer of yours live there already. The ${many(lost, 'friend')} on this one will need a new invite.` : `\n\nThis computer’s name and friends are the ones that stay. The ${many(lost, 'friend')} added on ${n} itself will need a new invite.` : ''}`, {yes: 'Use it for everything'})) return;
+  const n = farName(), h = await api('far/home'), taken = h.home || h.friends || h.owner;
+  if (!await ask(taken ? `Does ${n} belong to ${h.owner ? '“' + h.owner + '”' : 'you'}?` : `Use ${n} for everything?`, taken ? `${n} already has ${h.owner ? `the name “${h.owner}”` : 'a profile'} and ${many(h.friends, 'friend')}. Only go on if that’s you: this computer then uses that name and friends list. If it’s someone else’s computer, press Cancel.${h.own ? `\n\nThe ${many(h.own, 'friend')} on this computer will need a new invite.` : ''}` : `Your name, friends, podcasts, radio stations and videos then live on ${n}, and are the same on all your own devices. What you have on this computer goes along. Only do this if ${n} is yours.`, {yes: taken ? 'That’s me' : 'Use it for everything'})) return;
   toast('Moving…'); await post('far/everything'); sessionStorage.setItem('europa.note', `Everything is on ${n} now, and the same on all your devices.`); S.moving = true; location.reload();
 }
 const farName = () => S.known?.name || S.known?.url.replace(/^https?:\/\//, '') || 'The other Europa';
