@@ -63,7 +63,8 @@ final class Player {
     private MediaPlayer make(String id) throws IOException {
         MediaPlayer m = new MediaPlayer(); m.setAudioSessionId(sound); m.setWakeMode(c, PowerManager.PARTIAL_WAKE_LOCK);
         m.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
-        if (Kept.has(c, id)) try (FileInputStream f = new FileInputStream(Kept.song(c, id))) { m.setDataSource(f.getFD()); }
+        if (Phone.is(id)) { Uri u = Phone.uri(c, id); if (u == null) throw new IOException(); m.setDataSource(c, u); }
+        else if (Kept.has(c, id)) try (FileInputStream f = new FileInputStream(Kept.song(c, id))) { m.setDataSource(f.getFD()); }
         else m.setDataSource(c, Uri.parse(Net.audio(c, id)), Collections.singletonMap("Authorization", "Bearer " + Net.key(c)));
         m.setOnErrorListener((x, a, b) -> { if (x == now) broken(); else if (x == next) dropNext(); else x.release(); return true; });
         m.setOnCompletionListener(x -> { if (x == now) over(); });
@@ -86,7 +87,7 @@ final class Player {
     }
     private void broken() {
         int at = pos(); ready = false; stop(now); now = null; dropNext(); String id = id(i);
-        if (wanted && retries++ < 2 && !Kept.has(c, id)) { from = at; main.postDelayed(() -> { if (now == null && id.equals(id(i))) load(from); }, 1500); return; } // the connection may only have changed, from Wi-Fi to mobile
+        if (wanted && retries++ < 2 && !Phone.is(id) && !Kept.has(c, id)) { from = at; main.postDelayed(() -> { if (now == null && id.equals(id(i))) load(from); }, 1500); return; } // the connection may only have changed, from Wi-Fi to mobile
         retries = 0; if (watcher != null) try { watcher.state(new JSONObject().put("kind", "broken").put("id", id)); } catch (JSONException ignored) { }
         if (wanted && ++failed < Math.min(4, queue.length()) && after() >= 0 && !repeat.equals("one")) { i = after(); load(0); } else { from = at; pause(); }
     }
@@ -104,7 +105,7 @@ final class Player {
         wanted = false; from = 0; try { now.seekTo(0); } catch (RuntimeException ignored) { } fresh(); keep(); tell();
     }
 
-    private void take() { audio.requestAudioFocus(focus); wifi.acquire(); session.setActive(true); c.startForegroundService(new Intent(c, Playing.class)); }
+    private void take() { audio.requestAudioFocus(focus); if (!Net.url(c).isEmpty()) wifi.acquire(); session.setActive(true); c.startForegroundService(new Intent(c, Playing.class)); }
     void play() { if (song() == null) return; wanted = true; resume = false; failed = 0; if (now == null) { load(from); return; } take(); if (ready) { now.start(); pace(); begun(); } tell(); }
     private boolean live() { return id(i).startsWith("r_"); }
     void pause() { if (live()) { wanted = false; dropNext(); stop(now); now = null; ready = false; from = 0; wifi.release(); keep(); tell(); return; } // a station goes on without us
@@ -157,12 +158,14 @@ final class Player {
     private void far() {
         since = 0; JSONObject s = song(); if (s == null || !s.optBoolean("r")) return; int p = pos(), d = length(); if (p < 3000) return; String id = id(i); boolean end = d > 0 && p > d - Math.max(20000, d * .015);
         try { s.put("at", end ? 0 : p); } catch (JSONException ignored) { }
+        if (Phone.is(id)) { Phone.progress(c, id, p / 1000., d / 1000., end); return; }
         net.execute(() -> Net.api(c, "POST", "api/progress", "{\"id\":\"" + id + "\",\"pos\":" + p / 1000. + ",\"len\":" + d / 1000. + "}"));
     }
     void speed(float v) { speed = v; pace(); }
     private void pace() { JSONObject s = song(); float v = s != null && s.optBoolean("r") ? speed : 1; if (now != null && ready && wanted) try { if (now.getPlaybackParams().getSpeed() != v) now.setPlaybackParams(now.getPlaybackParams().setSpeed(v)); } catch (RuntimeException ignored) { } }
     private void report(String id, long at) {
         JSONObject song = song(); if (song != null && song.optBoolean("r") || id.startsWith("r_")) return;
+        if (Phone.is(id)) { if (at != 0) Phone.heard(c, id, at); return; }
         if (at == 0) { net.execute(() -> Net.api(c, "POST", "api/heard", "[{\"id\":\"" + id + "\",\"now\":true}]")); return; }
         try { JSONArray a = new JSONArray(Net.prefs(c).getString("heard", "[]")); a.put(new JSONObject().put("id", id).put("at", at)); Net.prefs(c).edit().putString("heard", a.toString()).apply(); } catch (JSONException ignored) { } send();
     }
@@ -185,7 +188,7 @@ final class Player {
         session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP)
             .setState(s == null ? PlaybackState.STATE_NONE : wanted ? ready ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED, pos(), wanted && ready ? 1 : 0).build());
         if (s != null) {
-            String id = id(i); if (!id.equals(artOf)) { artOf = id; art = null; if (s.optBoolean("c")) net.execute(() -> { Bitmap b = null; File f = Kept.cover(c, id); if (f.isFile()) b = BitmapFactory.decodeFile(f.getPath()); else { Net.Reply r = Net.api(c, "GET", "api/cover?s=small&id=" + id, ""); if (r.status == 200) b = BitmapFactory.decodeByteArray(r.body, 0, r.body.length); } Bitmap got = b; main.post(() -> { if (id.equals(artOf) && got != null) { art = got; tell(); } }); }); }
+            String id = id(i); if (!id.equals(artOf)) { artOf = id; art = null; if (s.optBoolean("c")) net.execute(() -> { Bitmap b = null; File f = Kept.cover(c, id); if (Phone.is(id)) b = Phone.cover(c, id, 288); else if (f.isFile()) b = BitmapFactory.decodeFile(f.getPath()); else { Net.Reply r = Net.api(c, "GET", "api/cover?s=small&id=" + id, ""); if (r.status == 200) b = BitmapFactory.decodeByteArray(r.body, 0, r.body.length); } Bitmap got = b; main.post(() -> { if (id.equals(artOf) && got != null) { art = got; tell(); } }); }); }
             MediaMetadata.Builder m = new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, s.optString("t")).putString(MediaMetadata.METADATA_KEY_ARTIST, air.isEmpty() ? s.optString("a") : air).putString(MediaMetadata.METADATA_KEY_ALBUM, s.optString("al")).putLong(MediaMetadata.METADATA_KEY_DURATION, length());
             Bitmap cover = art != null ? art : Moon.cover(c); if (cover != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover); /* Europa itself, instead of Android's grey note */ session.setMetadata(m.build());
         }

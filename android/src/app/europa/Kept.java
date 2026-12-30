@@ -79,7 +79,7 @@ final class Kept {
         new File(c.getFilesDir(), "library").delete();
     }
 
-    static void store(Context c, String name, String text) {
+    static synchronized void store(Context c, String name, String text) {
         File f = new File(c.getFilesDir(), clean(name)), t = new File(c.getFilesDir(), clean(name) + ".new");
         try (OutputStream o = new FileOutputStream(t)) { o.write(text.getBytes(StandardCharsets.UTF_8)); } catch (IOException e) { return; }
         t.renameTo(f);

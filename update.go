@@ -29,12 +29,26 @@ import (
 )
 
 const (
-	project    = "AuroraDizon/Europa"
+	project    = "Nox-Requiem/Europa" // where problems are reported
 	updateList = "Europa-update.json"
 	updateKey  = "kjFjAzqBVt5sEHWWtut/UJLGLl1YMJbL3pJaaKbTKxc="
 )
 
 var releasesAPI = "https://api.github.com"
+
+// projects are the places on GitHub where releases may be: the organization, and the one Europa started at.
+// The first that has a release is used. What's in it still has to be signed with the update key.
+var projects = []string{"Nox-Requiem/Europa", "AuroraDizon/Europa"}
+
+// fromUs says whether a download belongs to one of those. GitHub sends the old address on to the new one after a move.
+func fromUs(url string) bool {
+	for _, p := range projects {
+		if strings.HasPrefix(url, "https://github.com/"+p+"/releases/download/") {
+			return true
+		}
+	}
+	return !strings.HasPrefix(releasesAPI, "https://api.github.com") // a test's own server
+}
 
 // ownAsset is this program's name in a release.
 var ownAsset = map[string]string{"windows/amd64": "Europa.exe", "linux/amd64": "europa-linux", "linux/arm64": "europa-arm64"}[runtime.GOOS+"/"+runtime.GOARCH]
@@ -136,7 +150,13 @@ func fetchSmall(url string) ([]byte, error) {
 func (u *Updates) look() error {
 	u.look1.Lock()
 	defer u.look1.Unlock()
-	b, err := fetchSmall(releasesAPI + "/repos/" + project + "/releases/latest")
+	var b []byte
+	var err error
+	for _, p := range projects {
+		if b, err = fetchSmall(releasesAPI + "/repos/" + p + "/releases/latest"); err != errNoRelease {
+			break
+		}
+	}
 	if err != nil {
 		return err
 	}
@@ -152,7 +172,7 @@ func (u *Updates) look() error {
 	}
 	urls := map[string]string{}
 	for _, x := range rel.Assets {
-		if strings.HasPrefix(x.URL, "https://github.com/"+project+"/releases/download/") || !strings.HasPrefix(releasesAPI, "https://api.github.com") {
+		if fromUs(x.URL) {
 			urls[x.Name] = x.URL
 		}
 	}

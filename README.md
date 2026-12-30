@@ -10,7 +10,7 @@ Europa is part of the [Solless solar system](https://auroradizon.github.io) of a
 
 ![Europa turning in the middle with the song on a ring round it, and the music library beside it](docs/screenshots/library.jpg)
 
-**[Download the newest version](https://github.com/AuroraDizon/Europa/releases/latest)**
+**[Download the newest version](https://github.com/Nox-Requiem/Europa/releases/latest)**
 
 ## What it can do
 
@@ -67,6 +67,12 @@ Open **Videos** and paste a YouTube link. When [Brave](https://brave.com) is ins
 A YouTube playlist can be brought in with **Import a playlist** (public or unlisted ones, up to 200 videos), and be brought up to date later from its menu.
 
 The loop button under a video loops it, or its whole playlist. Starting music closes the video.
+
+## Music on the phone itself
+
+On Android, Europa also plays the songs that are already on the phone, without any computer: choose **On this phone** when you first open it, and allow it to see your music. They can stand in one queue with your computer's songs, have playlists and audiobooks of their own, and stay where they are.
+
+To have both, connect to Europa on a Windows or Linux computer under **More** › *Connect to a computer*. The buttons at the top of the Library then switch between **This phone** and **My computer**. Videos, podcasts, radio and friends come from the computer.
 
 ## The widget
 
@@ -149,7 +155,7 @@ Save (commit) the code before building a release, so that the programs carry a c
 
 ## Reporting problems
 
-[Open an issue](https://github.com/AuroraDizon/Europa/issues), or say hello on the [Discord](https://discord.gg/v7X4qz9tAx). Say which version you have (at the bottom of Settings) and what happened. For a security problem, see [SECURITY.md](SECURITY.md).
+[Open an issue](https://github.com/Nox-Requiem/Europa/issues), or say hello on the [Discord](https://discord.gg/v7X4qz9tAx). Say which version you have (at the bottom of Settings) and what happened. For a security problem, see [SECURITY.md](SECURITY.md).
 
 ## License and credits
 

@@ -48,7 +48,7 @@ public final class Main extends Activity {
         String p = u.getPath() == null ? "" : u.getPath().substring(Math.min(1, u.getPath().length()));
         if (!u.toString().startsWith(HOME)) return none();
         if (p.equals("api/cover") || p.equals("api/thumb") || p.equals("api/friends/pic")) {
-            String id = u.getQueryParameter("id"); if (id == null) return none(); File f = Kept.cover(this, id);
+            String id = u.getQueryParameter("id"); if (id == null) return none(); if (Phone.is(id)) { byte[] b = Phone.picture(this, id, "small".equals(u.getQueryParameter("s")) ? 288 : 900); return b == null ? none() : new WebResourceResponse("image/jpeg", null, 200, "OK", Collections.singletonMap("Cache-Control", "max-age=3600"), new ByteArrayInputStream(b)); } File f = Kept.cover(this, id);
             Map<String, String> h = Collections.singletonMap("Cache-Control", "max-age=86400");
             try { if (f.isFile()) return new WebResourceResponse("image/jpeg", null, 200, "OK", h, new FileInputStream(f)); } catch (IOException ignored) { }
             Net.Reply r = Net.api(this, "GET", p + "?" + u.getEncodedQuery(), ""); return r.status == 200 ? new WebResourceResponse("image/jpeg", null, 200, "OK", h, new ByteArrayInputStream(r.body)) : none();
@@ -85,7 +85,7 @@ public final class Main extends Activity {
 
     private PermissionRequest camera;
     @Override public void onRequestPermissionsResult(int n, String[] p, int[] r) {
-        super.onRequestPermissionsResult(n, p, r); if (n != 12 || camera == null) return; PermissionRequest c = camera; camera = null;
+        super.onRequestPermissionsResult(n, p, r); if (n == 13) { try { event(new JSONObject().put("kind", "phone").put("ok", Phone.allowed(this))); } catch (JSONException ignored) { } return; } if (n != 12 || camera == null) return; PermissionRequest c = camera; camera = null;
         if (r.length > 0 && r[0] == android.content.pm.PackageManager.PERMISSION_GRANTED) c.grant(c.getResources()); else c.deny();
     }
 
@@ -131,6 +131,17 @@ public final class Main extends Activity {
         @JavascriptInterface public void boost(double v) { ui(() -> player.boost(v)); }
         @JavascriptInterface public void eq(boolean on, String g) { ui(() -> { try { player.eq(on, new JSONArray(g)); } catch (JSONException ignored) { } }); }
         @JavascriptInterface public String state() throws Exception { FutureTask<String> f = new FutureTask<>(() -> player.state(true).toString()); ui(f); return f.get(); }
+
+        // the phone's own music
+        @JavascriptInterface public boolean phoneAllowed() { return Phone.allowed(Main.this); }
+        @JavascriptInterface public void phoneAsk() { ui(() -> requestPermissions(new String[]{Phone.permission()}, 13)); }
+        @JavascriptInterface public void phoneSettings() { ui(() -> { try { startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", getPackageName(), null))); } catch (RuntimeException ignored) { } }); }
+        @JavascriptInterface public void phoneSongs(int id) { net.execute(() -> { Net.Reply r = new Net.Reply(); r.status = 200; r.body = Phone.songs(Main.this).toString().getBytes(StandardCharsets.UTF_8); answer(id, r); }); }
+        @JavascriptInterface public String phoneHeard() { return Phone.heard(Main.this); }
+        @JavascriptInterface public String phoneProgress() { return Phone.progress(Main.this); }
+        @JavascriptInterface public void phoneRestart(String ids) { try { Phone.restart(Main.this, new JSONArray(ids)); } catch (JSONException ignored) { } }
+        /** Written before it returns, so that two changes in a row can't pass each other. */
+        @JavascriptInterface public void save(String name, String text) { Kept.store(Main.this, name, text); }
 
         @JavascriptInterface public String kept() { return Kept.list(Main.this).toString(); }
         @JavascriptInterface public void keep(String songs) { try { JSONArray a = new JSONArray(songs); List<String> l = new ArrayList<>(); for (int i = 0; i < a.length(); i++) l.add(a.getJSONObject(i).getString("id")); Kept.keep(getApplicationContext(), l, Main.this::event); } catch (JSONException ignored) { } }

@@ -997,3 +997,38 @@ func TestMeasure(t *testing.T) {
 		}
 	}
 }
+
+func TestReleasePlaces(t *testing.T) {
+	for url, want := range map[string]bool{
+		"https://github.com/Nox-Requiem/Europa/releases/download/v1/Europa.exe": true,
+		"https://github.com/AuroraDizon/Europa/releases/download/v1/Europa.exe": true,
+		"https://github.com/Somebody/Europa/releases/download/v1/Europa.exe":    false,
+		"https://example.com/Nox-Requiem/Europa/releases/download/v1/x":         false,
+	} {
+		if fromUs(url) != want {
+			t.Errorf("%s: %v", url, !want)
+		}
+	}
+}
+
+// Before the move only the old address has releases, and after it the new one.
+func TestReleaseMoves(t *testing.T) {
+	was := releasesAPI
+	defer func() { releasesAPI = was }()
+	for _, home := range projects {
+		var asked []string
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			asked = append(asked, r.URL.Path)
+			if r.URL.Path != "/repos/"+home+"/releases/latest" {
+				w.WriteHeader(404)
+				return
+			}
+			io.WriteString(w, `not json`)
+		}))
+		releasesAPI = s.URL
+		if err := (&Updates{}).look(); err == nil || err == errNoRelease {
+			t.Errorf("%s wasn't found: %v, asked %v", home, err, asked)
+		}
+		s.Close()
+	}
+}
