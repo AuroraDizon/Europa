@@ -105,7 +105,7 @@ func (a *App) tell(name string, data any) {
 	if ownEvents[name] || a.far.now().URL == "" {
 		a.send(e)
 	}
-	if farEvents[name] {
+	if farEvents[name] || homeEvents[name] && (name == "friend" || name == "friends" || data == nil) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		tellAll(a.lines, e)
@@ -377,7 +377,7 @@ func (a *App) windowAPI(w http.ResponseWriter, r *http.Request, what string) boo
 		}
 		var far any
 		if c := a.far.known(); c.URL != "" {
-			far = map[string]any{"url": c.URL, "name": c.Name, "full": c.Full, "off": c.Off}
+			far = map[string]any{"url": c.URL, "name": c.Name, "full": c.Full, "off": c.Off, "all": c.All}
 		}
 		reply(w, 200, map[string]any{"settings": a.far.settings(p), "far": far, "version": appVersion, "windows": onWindows, "autostart": autostart(), "canAutostart": onWindows, "browsers": append([]browser{}, browsers()...)})
 	case "POST settings":

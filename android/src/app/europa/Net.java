@@ -15,7 +15,9 @@ final class Net {
     static String url(Context c) { return prefs(c).getString("url", ""); }
     static String key(Context c) { return prefs(c).getString("key", ""); }
     /** Whether podcasts, radio, videos and friends are the phone's own now, and not the computer's. */
-    static boolean here(Context c) { return url(c).isEmpty() || prefs(c).getBoolean("here", false); }
+    static boolean here(Context c) { return url(c).isEmpty() || own(c) || prefs(c).getBoolean("here", false); }
+    /** Whether the computer is the home of this phone's owner: then the engine here keeps a copy of all that's theirs, and passes changes on. */
+    static boolean own(Context c) { return prefs(c).getBoolean("own", false); }
     static String audio(String base, String id) { String[] f = id.split("_"); return id.startsWith("f_") && f.length == 3 ? base + "/api/friends/audio?f=" + f[1] + "&id=" + f[2] : base + "/api/audio?id=" + id; }
 
     /** What opens the door: a key for another computer, and what a window would send for the engine on this phone. */

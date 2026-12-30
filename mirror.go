@@ -39,6 +39,8 @@ type friendList struct {
 	Friends []friendRow `json:"friends"`
 	Shared  []string    `json:"shared"`
 	Sharing bool        `json:"sharing"`
+	Copy    bool        `json:"copy,omitempty"` // only to look at
+	Away    bool        `json:"away,omitempty"` // because the home of these friends can't be reached now
 }
 
 var mirrorPic = regexp.MustCompile(`^(me|[a-f0-9]{8,64})-(avatar|banner)-[a-f0-9]{4,64}$`)
@@ -48,7 +50,7 @@ func (f *Friends) mirrorDir() string { return filepath.Join(f.app.dir, "mirror")
 // copied is the list another Europa left here; friends of this one's own go first.
 func (f *Friends) copied() *mirror {
 	f.mu.Lock()
-	own := len(f.Friends) > 0
+	own := len(f.Friends) > 0 || f.Home
 	f.mu.Unlock()
 	f.copyMu.Lock()
 	defer f.copyMu.Unlock()
@@ -130,7 +132,9 @@ func (f *Friends) mirrorAPI(w http.ResponseWriter, r *http.Request, what string)
 	}
 	switch what {
 	case "friends":
-		reply(w, 200, m.List)
+		l := *m.List
+		l.Copy, l.Away = true, f.app.far.home().URL != ""
+		reply(w, 200, l)
 	case "friends/page":
 		p, ok := m.Pages[q.Get("id")]
 		if !ok {

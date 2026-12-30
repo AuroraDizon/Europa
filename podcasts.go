@@ -329,7 +329,17 @@ func (p *Podcasts) add(s string) (*show, error) {
 }
 
 // refresh looks for new episodes, of each podcast at most once an hour unless it's asked for.
+var podcastID = regexp.MustCompile(`^[a-f0-9]{8,64}$`)
+
 func (p *Podcasts) refresh(now bool) {
+	if f := p.app.far; f.home().URL != "" { // the home looks for new episodes; this one only while it's away
+		f.mu.Lock()
+		lately := time.Since(f.pulled) < 2*time.Hour
+		f.mu.Unlock()
+		if lately {
+			return
+		}
+	}
 	p.mu.Lock()
 	all := slices.Clone(p.shows)
 	p.mu.Unlock()

@@ -19,7 +19,7 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-const appVersion = "1.2.1"
+const appVersion = "1.3.0"
 
 const firstPort = 47961 // the window's; other computers use sharePort
 
@@ -38,8 +38,9 @@ func main() {
 	dir := flag.String("data", "", "folder to keep settings in")
 	noWindow := flag.Bool("no-window", false, "don't open a window; print its address (for testing)")
 	server := flag.Bool("server", false, "only share music, without a window")
-	pair := flag.Bool("pair", false, "print a code to connect a phone or another computer, then stop")
-	pairFull := flag.Bool("pair-computer", false, "print a code for Europa on another computer of yours, which may then also change things here, then stop")
+	pair := flag.Bool("pair", false, "print a code for someone who may listen to the music here, then stop")
+	pairFull := flag.Bool("pair-computer", false, "the same as --pair-own")
+	flag.BoolVar(pairFull, "pair-own", false, "print a code for your own phone or computer, which then has everything: name, friends, podcasts, radio, videos and settings, then stop")
 	port := flag.Int("port", 0, "port for phones and other computers (47960 unless you choose another)")
 	pretend := flag.String("pretend-cd", "", "use a folder of songs as if it were a CD drive (for testing)")
 	updated := flag.String("updated", "", "written once this version runs (used by updates)")
@@ -235,15 +236,19 @@ func printCode(ans answer, full bool) {
 	for _, x := range ans.Places {
 		fmt.Printf("Address:  %s   (%s)\n", x.URL, x.About)
 	}
-	if !full {
-		for _, x := range ans.Places[:min(2, len(ans.Places))] {
-			if q, err := qrcode.New(x.URL+"/#"+ans.Code, qrcode.Low); err == nil {
-				fmt.Printf("\nIn the Europa app, press “Scan the code” and point the phone at this (%s):\n%s", x.About, q.ToSmallString(false))
-			}
+	if full {
+		fmt.Println("\nOnly for your own devices: whoever uses it can do everything here.")
+	}
+	for _, x := range ans.Places[:min(2, len(ans.Places))] {
+		if q, err := qrcode.New(x.URL+"/#"+ans.Code, qrcode.Low); err == nil {
+			fmt.Printf("\nIn the Europa app, press “Scan the code” and point the phone at this (%s):\n%s", x.About, q.ToSmallString(false))
 		}
 	}
 	if full {
-		fmt.Println("\nType both into Europa on your other computer, in Settings under “Another Europa”.\nThat computer may then also add folders and edit songs here.")
+		fmt.Println("\nOn a computer: open Settings in Europa, press “Connect to another Europa”, and paste one of these:")
+		for _, x := range ans.Places {
+			fmt.Printf("  %s/#%s\n", x.URL, ans.Code)
+		}
 	}
 	fmt.Println()
 }
@@ -254,5 +259,5 @@ func stopWith(msg string) {
 }
 
 func (a *App) sayShared() {
-	fmt.Printf("Europa %s is sharing music on port %d.\nTo connect a phone or a browser, run: europa --pair\nTo connect Europa on another computer, run: europa --pair-computer\n", appVersion, a.share.state().Port)
+	fmt.Printf("Europa %s is sharing music on port %d.\nTo connect your own phone or computer, run: europa --pair-own\nTo let someone else listen, run: europa --pair\n", appVersion, a.share.state().Port)
 }

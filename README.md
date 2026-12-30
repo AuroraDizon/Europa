@@ -52,9 +52,9 @@ Press ••• next to a song and choose **Edit song and file name**, or **Edit
 ## Listen on your phone
 
 1. In Europa on the computer, open **Phone** and turn sharing on. If Windows asks about the network, choose *Allow*.
-2. Press **Make a code**, then **Scan the code** in the app, and point the phone at the picture. You can also type the address and the code. A code works once, for ten minutes. Without the app, the phone's own camera opens your music in the browser.
+2. For your own phone, press **Make a code for my device**, then **Scan the code** in the app, and point the phone at the picture. For family and guests, use **Make a code for someone else**. You can also type the address and the code. A code works once, for ten minutes. Without the app, the phone's own camera opens your music in the browser.
 
-This also works for a server your window is connected to with a computer's code: **Phone** then makes codes for that one. `--pair` shows the picture in the terminal.
+This also works for a server your window is connected to: **Phone** then makes codes for that one. On a server without a window, `--pair-own` shows the picture for your own devices in the terminal, and `--pair` the one for someone else.
 
 At home that's all. From anywhere else, install [Tailscale](https://tailscale.com) on the computer and the phone with the same account, and use the address marked "anywhere".
 
@@ -105,8 +105,8 @@ On a Linux computer without a screen:
 
 ```sh
 ./europa-linux --server --music /srv/music     # shares on port 47960; --port changes that
-./europa-linux --pair                          # prints a code for a phone or a browser
-./europa-linux --pair-computer                 # prints a code for Europa on another computer
+./europa-linux --pair                          # prints a code for someone else's phone or a browser
+./europa-linux --pair-own                      # prints a code for your own phone or computer
 ```
 
 To start it with the computer, put this in `~/.config/systemd/user/europa.service` (with your own places), then run `systemctl --user enable --now europa` and `sudo loginctl enable-linger $USER`:
@@ -125,9 +125,17 @@ On Windows, turn on *Start with Windows* in Settings. Other computers can open t
 
 ### Europa on one computer, the music on another
 
-With Europa installed on both, the window on one can play the music of the other: choose **Connect to another Europa** in Settings, and type the address and a code. The music library with its audiobooks, and the playlists, then come from there. Your friends, videos, podcasts, radio stations, the window's looks, the small player and the updates stay your own. No shared folders are needed. *Use this computer's music* in Settings switches to your own songs, and one press goes back again.
+With Europa installed on both, the window on one can play the music of the other: choose **Connect to another Europa** in Settings, and type the address and a code. The music library with its audiobooks, and the playlists, then come from there. The window's looks, the small player and the updates stay your own. No shared folders are needed. *Use this computer's music* in Settings switches to your own songs, and one press goes back again.
 
-Make the code with `--pair-computer`, or on a computer with a window under **Phone** › *Make a code for a computer*. A copy of your friends list goes along, so that your phone can show it there. That computer may then also add folders, edit songs, set up Last.fm and connect other devices, so make one only for a computer of your own. With an ordinary code it can play everything and make playlists. CDs work with a computer's own music only.
+Make the code with `--pair-own`, or on a computer with a window under **Phone** › *Make a code for my device*, and paste the link it gives you. With a code for someone else, a computer can play everything and make playlists, and no more. CDs work with a computer's own music only.
+
+### One home for all your devices
+
+Your own devices can share one Europa, such as a server that's always on. After connecting, choose **Use it for everything** in Settings: your name, friends, podcasts, radio stations and videos then live there, and are the same on every computer and phone of yours. A phone does this by itself when it scans a code for your own devices.
+
+- The first computer brings its name and friends along, and your friends notice nothing. That computer keeps passing on what they send to its old address, so leave sharing on there for a while.
+- Each device keeps a copy, so podcasts and radio also play while the home can't be reached. The friends list can then be looked at.
+- Whoever has a code for your own devices can do everything there. A lost phone can be removed under **Phone** › *Connected devices*.
 
 ## Last.fm
 
@@ -142,7 +150,7 @@ Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) 
 Go 1.27 or newer. In PowerShell set `$env:GOOS` and so on instead of writing them in front.
 
 ```sh
-python tools/winres.py europa.ico 1.2.1
+python tools/winres.py europa.ico 1.3.0
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o dist/Europa.exe .
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa-linux .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/europa-arm64 .
@@ -151,7 +159,7 @@ go test .
 
 Android: see the top of `android/build.sh`. The app carries this same program for the phone's processor (`phone.go`), and starts it itself. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
 
-Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.2.1 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
+Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.3.0 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
 
 ## Reporting problems
 

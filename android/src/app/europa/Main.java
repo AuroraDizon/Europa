@@ -127,15 +127,20 @@ public final class Main extends Activity {
                 try {
                     String name = Build.MODEL.toLowerCase(Locale.ROOT).startsWith(Build.MANUFACTURER.toLowerCase(Locale.ROOT)) ? Build.MODEL : Build.MANUFACTURER + " " + Build.MODEL;
                     r = Net.ask(url + "/api/pair", "", "POST", new JSONObject().put("code", code).put("name", name).toString());
-                    if (r.status == 200) Net.prefs(Main.this).edit().putString("url", url).putString("key", new JSONObject(r.text()).getString("key")).commit();
+                    if (r.status == 200) {
+                        JSONObject got = new JSONObject(r.text()); boolean own = false; String note = "";
+                        if (got.optBoolean("full")) { Net.Reply a = Net.api(Main.this, true, "POST", "api/far/adopt", new JSONObject().put("url", url).put("key", got.getString("key")).put("name", got.optString("name")).toString()); own = a.status == 200; if (!own) try { note = new JSONObject(a.text()).optString("error"); } catch (JSONException ignored) { } }
+                        else if (Net.own(Main.this)) Net.api(Main.this, true, "POST", "api/far/forget", "{}");
+                        Net.prefs(Main.this).edit().putString("url", url).putString("key", got.getString("key")).putBoolean("own", own).commit(); r.body = new JSONObject().put("own", own).put("note", note).toString().getBytes(StandardCharsets.UTF_8);
+                    }
                 } catch (JSONException e) { r.status = 500; }
-                r.body = r.status == 200 ? "{}".getBytes(StandardCharsets.UTF_8) : r.body; answer(id, r);
+                answer(id, r);
             });
         }
-        @JavascriptInterface public String connection() { try { return new JSONObject().put("url", Net.url(Main.this)).toString(); } catch (JSONException e) { return "{}"; } }
+        @JavascriptInterface public String connection() { try { return new JSONObject().put("url", Net.url(Main.this)).put("own", Net.own(Main.this)).toString(); } catch (JSONException e) { return "{}"; } }
         @JavascriptInterface public String link() { String l = link; link = ""; return l; }
         @JavascriptInterface public void moved(boolean elsewhere) { ui(() -> { if (elsewhere) { player.forget(); Kept.clear(Main.this); } web.reload(); }); }
-        @JavascriptInterface public void forget() { Net.prefs(Main.this).edit().remove("url").remove("key").commit(); }
+        @JavascriptInterface public void forget() { boolean own = Net.own(Main.this); Net.prefs(Main.this).edit().remove("url").remove("key").remove("own").commit(); if (own) Net.api(getApplicationContext(), true, "POST", "api/far/forget", "{}"); } // the engine keeps its copy of the podcasts, stations and videos
         @JavascriptInterface public void leave() { forget(); ui(() -> { player.forget(); Kept.clear(Main.this); web.reload(); }); }
         @JavascriptInterface public void update() { net.execute(Main.this::install); }
         @JavascriptInterface public String version() { try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception e) { return ""; } }

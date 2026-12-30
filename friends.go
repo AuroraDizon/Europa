@@ -67,6 +67,9 @@ type friendsFile struct {
 	Invites map[string]time.Time `json:"invites"`
 	Shared  map[string]bool      `json:"shared"` // playlists friends may see: "music:ID" or "video:ID"
 
+	Home  bool     `json:"home,omitempty"`  // this is the home of someone's devices, and a computer's friends moved in
+	Doors []string `json:"doors,omitempty"` // where friends knew us before: that computer passes them on
+
 	FarLists []farList `json:"farLists,omitempty"`
 	Recent   []recent  `json:"recent,omitempty"`
 }
@@ -263,6 +266,13 @@ func (f *Friends) urls() []string {
 	f.mu.Unlock()
 	for _, p := range st.Places {
 		out = append(out, p.URL)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, u := range f.Doors {
+		if !slices.Contains(out, u) {
+			out = append(out, u)
+		}
 	}
 	return out
 }
@@ -1037,7 +1047,7 @@ func (f *Friends) list() *friendList {
 	f.mu.Lock()
 	m.Address = f.Me.Address
 	f.mu.Unlock()
-	return &friendList{f.myID(), m, f.name(), rows, shared, f.app.share.state().On}
+	return &friendList{ID: f.myID(), Me: m, Account: f.name(), Friends: rows, Shared: shared, Sharing: f.app.share.state().On}
 }
 
 func (f *Friends) api(w http.ResponseWriter, r *http.Request, what string, window bool) bool {

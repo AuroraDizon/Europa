@@ -1,7 +1,7 @@
 // Friends: their profiles, and listening or watching together. In a room one person is the host: what the
 // host's Europa plays, the others' follow. Anyone in it can press play, pause, next, or move the time.
 import {S, $, own as mine} from './app.js';
-const guestHere = () => S.web && !mine(); // a phone or browser that shows a computer's friends can only look. Rooms are for windows: S.web
+const guestHere = () => d.copy || S.web && !mine(); // a phone or browser that shows a computer's friends can only look. Rooms are for windows: S.web
 
 let U, d = {friends: [], me: {}, shared: []}, view = '', page = null, body = null, room = null, card = null, asked = new Map(), sentAt = 0, timer = 0, lastState = '';
 export const meet = t => { U ||= t; };
@@ -39,6 +39,7 @@ function paint(again) {
   if (view === 'edit') return edit(); if (view) return show(again);
   b.innerHTML = `<div class="me" style="--a:${e(me.ice || S.look.ice)};--b:${e(me.deep || S.look.deep)}">${me.banner ? `<img class="ban" src="${pic('me', 'banner', me.banner)}" alt="">` : '<div class="ban"></div>'}<div class="id">${face('me', me.avatar)}<div class="grow"><b>${e(me.name || d.account || 'Your name')}</b></div>${guestHere() ? '' : '<button class="btn" data-a="edit">Edit profile</button>'}</div></div>
   ${guestHere() ? '' : `<div class="row gap"><button class="btn main" data-a="invite">${U.icon('plus', 17)}Invite a friend</button><button class="btn" data-a="link">I got a link</button></div>`}
+  ${d.away ? '<div class="note" style="margin-top:12px">Your home Europa can’t be reached now. This is how your friends list was; you can talk to friends and change things when it’s back.</div>' : ''}
   <h2>Friends</h2><div id="f-list">${d.friends.map(f => `<div class="v-row" tabindex="0" role="button" data-f="${f.id}">${face(f.id, f.rev && known.get(f.id)?.avatar, f.online)}<span class="txt"><b>${e(f.name)}</b><small>${e(f.online ? doing(f.now) || 'Here' : f.seen > 0 ? 'Last here ' + U.ago(f.seen) : 'Not here yet')}</small></span>${!S.web && f.online ? `<button class="icon" data-t="${f.id}" aria-label="Together with ${e(f.name)}" title="Listen or watch together">${U.icon('together')}</button>` : ''}<button class="icon more" data-m="${f.id}" aria-label="More about ${e(f.name)}">${U.icon('more')}</button></div>`).join('') || `<p>Nobody yet. ${guestHere() ? 'Add friends in Europa on your computer.' : 'Press “Invite a friend” and send them the link. They need Europa too.'}</p>`}</div>`;
   b.onclick = U.guard(async ev => {
     const a = ev.target.closest('[data-a]')?.dataset.a, t = ev.target.closest('[data-t]')?.dataset.t, m = ev.target.closest('[data-m]'), f = ev.target.closest('[data-f]')?.dataset.f;
@@ -65,7 +66,7 @@ function show(again) {
   b.innerHTML = `<div class="row" style="margin-bottom:10px"><button class="btn" data-a="back">${U.icon('back', 17)}Friends</button></div><div class="me big" style="--a:${e(p?.ice || '#a6dcff')};--b:${e(p?.deep || '#3d2280')}">${p?.banner ? `<img class="ban" src="${pic(id, 'banner', p.banner)}" alt="">` : '<div class="ban"></div>'}<div class="id">${face(id, p?.avatar, f.online)}<div class="grow"><b>${e(f.name)}</b><small>${e(f.online ? doing(f.now) || 'Here' : f.seen > 0 ? 'Last here ' + U.ago(f.seen) : '')}</small></div></div>${p?.about ? `<p class="about">${e(p.about)}</p>` : ''}</div>
   ${!S.web && f.online ? `<div class="row gap"><button class="btn main" data-a="together">${U.icon('together', 18)}Together</button>${f.now ? '<button class="btn" data-a="join">Ask to join in</button>' : ''}</div>` : ''}
   ${p ? '' : `<p style="margin-top:14px">${page === false ? e(f.note || 'This profile can’t be reached right now.') : 'One moment…'}</p>`}
-  ${p?.lists?.length ? `<h2>Shared playlists</h2>${p.lists.map(l => `<div class="line-item"><div class="grow">${e(l.name)}<small>${U.many(l.items.length, l.kind === 'video' ? 'video' : 'song')}</small></div><button class="btn" data-see="${e(l.id)}">Look</button>${guestHere() || S.web && l.kind !== 'video' ? '' : `<button class="btn" data-take="${e(l.id)}">Save</button>`}</div>`).join('')}` : ''}
+  ${p?.lists?.length ? `<h2>Shared playlists</h2>${p.lists.map(l => `<div class="line-item"><div class="grow">${e(l.name)}<small>${U.many(l.items.length, l.kind === 'video' ? 'video' : 'song')}</small></div><button class="btn" data-see="${e(l.id)}">Look</button>${guestHere() || S.web && !S.home && l.kind !== 'video' ? '' : `<button class="btn" data-take="${e(l.id)}">Save</button>`}</div>`).join('')}` : ''}
   ${list('Last listened to', p?.songs)}${list('Last watched', p?.videos, 'video')}${p && !p.songs.length && !p.videos.length && !p.lists.length ? '<p style="margin-top:16px">Nothing here yet.</p>' : ''}`;
   b.onclick = U.guard(async ev => {
     const a = ev.target.closest('[data-a]')?.dataset.a, v = ev.target.closest('[data-v]')?.dataset.v, t = ev.target.closest('[data-take]')?.dataset.take, s = ev.target.closest('[data-see]')?.dataset.see;

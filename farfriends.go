@@ -9,7 +9,6 @@ import (
 	"crypto/cipher"
 	"encoding/binary"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -32,9 +31,13 @@ type recent struct {
 }
 
 func (f *Far) call(method, what string, body, out any) error {
+	return f.callTo(f.now(), method, what, body, out)
+}
+
+func (f *Far) callTo(c connection, method, what string, body, out any) error {
 	ctx, stop := context.WithTimeout(context.Background(), time.Minute)
 	defer stop()
-	res, err := f.ask(ctx, f.now(), method, what, body)
+	res, err := f.ask(ctx, c, method, what, body)
 	if err != nil {
 		return errFar
 	}
@@ -45,7 +48,7 @@ func (f *Far) call(method, what string, body, out any) error {
 		if in.Decode(&v); v.Error == "" {
 			v.Error = errFar.Error()
 		}
-		return errors.New(v.Error)
+		return farTrouble{res.StatusCode, v.Error}
 	}
 	if out != nil && in.Decode(out) != nil {
 		return errFar

@@ -231,7 +231,7 @@ func (s *Share) pair(code, name string, browser bool) (string, bool, error) {
 		return "", false, errors.New("That code isn't right.")
 	}
 	if s.full && browser {
-		return "", false, errors.New("That code is for Europa on another computer. For a browser, make the other kind.")
+		return "", false, errors.New("That code is only for the Europa app on your own devices. For a browser, make the other kind.")
 	}
 	s.code = ""
 	if name = strings.TrimSpace(name); name == "" {
@@ -278,6 +278,10 @@ func (s *Share) knows(key string) (known, full bool) {
 func (s *Share) serve(w http.ResponseWriter, r *http.Request) {
 	headers(w)
 	if strings.HasPrefix(r.URL.Path, "/friend/") {
+		if h := s.app.far.home(); h.URL != "" {
+			s.app.far.passFriend(w, r, h)
+			return
+		}
 		s.app.friends.serve(w, r)
 		return
 	}
@@ -329,6 +333,12 @@ func (s *Share) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method+" "+what == "GET settings" { // a browser keeps its own
 		reply(w, 200, map[string]any{"remote": true, "version": appVersion})
+		return
+	}
+	if full && isApp && (what == "me" || strings.HasPrefix(what, "me/")) && s.app.homeAPI(w, r, what) {
+		return
+	}
+	if first, _, _ := strings.Cut(what, "/"); full && isApp && first == "friends" && !strings.HasPrefix(what, "friends/mirror") && s.app.friends.ownFriends(w, r, what) {
 		return
 	}
 	if full && isApp && fullThings[r.Method+" "+what] {

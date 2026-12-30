@@ -28,6 +28,7 @@ type connection struct {
 	Full bool   `json:"full"` // it may also change things there
 	Name string `json:"name"`
 	Off  bool   `json:"off,omitempty"` // this computer's own music is shown, and the key kept for later
+	All  bool   `json:"all,omitempty"` // it's the home of friends, podcasts, radio and videos too (home.go)
 }
 
 type Far struct {
@@ -36,10 +37,16 @@ type Far struct {
 	connection
 	cut  context.CancelFunc // ends the line to the other Europa
 	http *http.Transport
+
+	pullMu  sync.Mutex
+	mark    string    // which copy we have of what's at home
+	pulled  time.Time // when we last asked
+	gone    time.Time // it didn't answer; until then it isn't asked again
+	pending map[string]progress
 }
 
 func openFar(a *App) *Far {
-	return &Far{app: a, connection: load[connection](a.dir, "connection"), http: &http.Transport{
+	return &Far{app: a, connection: load[connection](a.dir, "connection"), pending: load[map[string]progress](a.dir, "progress-later"), http: &http.Transport{
 		DialContext: (&net.Dialer{Timeout: 6 * time.Second}).DialContext, ResponseHeaderTimeout: 2 * time.Minute, IdleConnTimeout: time.Minute, MaxIdleConnsPerHost: 8}}
 }
 
@@ -58,7 +65,7 @@ func (f *Far) become(c connection) error {
 		return errors.New("Europa couldn't save the connection. " + err.Error())
 	}
 	f.mu.Lock()
-	f.connection = c
+	f.connection, f.mark, f.pulled, f.gone = c, "", time.Time{}, time.Time{}
 	f.mu.Unlock()
 	f.begin()
 	return nil
@@ -72,11 +79,14 @@ func (f *Far) begin() {
 		f.cut()
 		f.cut = nil
 	}
-	if f.URL != "" && f.Full && !f.Off {
+	if f.URL != "" && f.Full && (!f.Off || f.All) {
 		ctx, cut := context.WithCancel(context.Background())
 		f.cut = cut
 		go f.listen(ctx, f.connection)
-		if f.app.friends != nil {
+		if f.app.friends != nil && f.All {
+			f.app.friends.retire()
+			go f.pull(true)
+		} else if f.app.friends != nil {
 			go f.app.friends.leaveCopy(ctx)
 		}
 	}
@@ -93,6 +103,9 @@ var ownEvents = map[string]bool{"update": true, "bye": true, "quit": true, "do":
 
 // What the other Europa's window would be told, and ours too.
 var farEvents = map[string]bool{"scan": true, "playlists": true, "share": true, "lastfm": true, "played": true}
+
+// What someone's own devices are told by their home.
+var homeEvents = map[string]bool{"videos": true, "podcasts": true, "radio": true, "friends": true, "friend": true}
 
 // What belongs to one library, and is kept apart for each. The other settings are the same for both.
 var farSettings = []string{"queue", "base", "i", "at", "ctx"}
@@ -122,13 +135,41 @@ func (f *Far) api(w http.ResponseWriter, r *http.Request, what string) bool {
 		}
 		done(w, err)
 		return true
+	case "GET far/home": // before everything moves there: what will happen
+		h, err := f.facts(f.known())
+		if err != nil {
+			done(w, err)
+			return true
+		}
+		l := f.app.friends
+		l.mu.Lock()
+		own := len(l.Friends)
+		l.mu.Unlock()
+		reply(w, 200, map[string]any{"home": h.Home, "friends": h.Friends, "own": own})
+		return true
+	case "POST far/everything":
+		done(w, f.everything(f.known(), true))
+		return true
+	case "POST far/adopt": // the Android app has a key already, and gives it to the engine
+		var c connection
+		err := read(r, &c)
+		if err == nil && !inPhone() {
+			err = errors.New("Only for the Android app.")
+		}
+		if err == nil {
+			c.Full, c.Off = true, true
+			err = f.everything(c, false)
+		}
+		done(w, err)
+		return true
 	case "POST far/forget":
-		if f.now().Full { // our friends list doesn't stay behind
+		if c := f.known(); c.Full && !c.All && !c.Off { // our friends list doesn't stay behind
 			f.call("POST", "friends/mirror", mirror{}, nil)
 		}
 		f.mu.Lock()
-		f.connection = connection{}
+		f.connection, f.pending = connection{}, nil
 		f.mu.Unlock()
+		os.Remove(filepath.Join(f.app.dir, "progress-later.json"))
 		os.Remove(filepath.Join(f.app.dir, "settings-far.json"))
 		err := os.Remove(filepath.Join(f.app.dir, "connection.json"))
 		if errors.Is(err, os.ErrNotExist) {
@@ -139,6 +180,15 @@ func (f *Far) api(w http.ResponseWriter, r *http.Request, what string) bool {
 		return true
 	}
 	c := f.now()
+	if h := f.home(); h.URL != "" {
+		if f.atHome(w, r, h, what) {
+			return true
+		}
+		if what == "progress" {
+			f.progress(w, r, c)
+			return true
+		}
+	}
 	if c.URL == "" || ownThings[r.Method+" "+what] || stays(what, r.URL.Query().Get("id")) {
 		return false
 	}
@@ -183,10 +233,17 @@ func stays(what, id string) bool {
 
 func (f *Far) progress(w http.ResponseWriter, r *http.Request, c connection) {
 	if r.Method == "GET" {
-		all := map[string]json.RawMessage{}
-		if err := f.call("GET", "progress", nil, &all); err != nil {
-			fail(w, 503, err.Error())
-			return
+		h, there, all := f.home(), map[string]json.RawMessage{}, map[string]json.RawMessage{}
+		if c.URL != "" && !(h.URL != "" && f.away()) {
+			if err := f.callTo(c, "GET", "progress", nil, &there); err != nil && h.URL == "" {
+				fail(w, 503, err.Error())
+				return
+			}
+		}
+		for k, v := range there { // that of podcasts is in our own copy
+			if h.URL == "" || !strings.HasPrefix(k, "p_") {
+				all[k] = v
+			}
 		}
 		p := f.app.pods
 		p.mu.Lock()
@@ -195,7 +252,7 @@ func (f *Far) progress(w http.ResponseWriter, r *http.Request, c connection) {
 		own := map[string]json.RawMessage{}
 		json.Unmarshal(b, &own)
 		for k, v := range own {
-			if strings.HasPrefix(k, "p_") {
+			if c.URL == "" || strings.HasPrefix(k, "p_") {
 				all[k] = v
 			}
 		}
@@ -213,6 +270,18 @@ func (f *Far) progress(w http.ResponseWriter, r *http.Request, c connection) {
 	}
 	r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
 	if strings.HasPrefix(ask.ID, "p_") || len(ask.Clear) > 0 && strings.HasPrefix(ask.Clear[0], "p_") {
+		f.app.pods.api(w, r, "progress")
+		if h := f.home(); h.URL != "" && ask.ID != "" {
+			f.app.pods.mu.Lock()
+			p := f.app.pods.heard[ask.ID]
+			f.app.pods.mu.Unlock()
+			f.heardTo(ask.ID, p)
+		} else if h.URL != "" {
+			go f.callTo(h, "POST", "progress", map[string]any{"clear": ask.Clear}, nil)
+		}
+		return
+	}
+	if c.URL == "" {
 		f.app.pods.api(w, r, "progress")
 		return
 	}
@@ -273,6 +342,9 @@ func (f *Far) connect(address, code string) error {
 		return errors.New(v.Error)
 	}
 	c := connection{URL: at, Key: v.Key, Full: v.Full, Name: clip(v.Name, 60)}
+	if was := f.known(); was.URL == at && was.All && c.Full { // the same home, with a new key
+		c.All = true
+	}
 	if c.URL != f.known().URL {
 		os.Remove(filepath.Join(f.app.dir, "settings-far.json"))
 	}
@@ -283,6 +355,12 @@ func (f *Far) connect(address, code string) error {
 var farHeaders = []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Etag", "Last-Modified", "Cache-Control", "Content-Disposition"}
 
 func (f *Far) pass(w http.ResponseWriter, r *http.Request, c connection, what string) {
+	f.passOr(w, r, c, what, nil, nil)
+}
+
+// passOr also does something when it went well, before the answer goes out, or answers itself when it can't be passed on.
+func (f *Far) passOr(w http.ResponseWriter, r *http.Request, c connection, what string, after func(), instead http.HandlerFunc) {
+	in := r
 	to, err := url.Parse(c.URL)
 	if err != nil {
 		done(w, errFar)
@@ -329,10 +407,16 @@ func (f *Far) pass(w http.ResponseWriter, r *http.Request, c connection, what st
 			res.Body = io.NopCloser(bytes.NewReader(b))
 		}
 		w.Header().Del("Cache-Control")
+		if after != nil && res.StatusCode == 200 {
+			after()
+		}
 		return nil
 	}, ErrorHandler: func(_ http.ResponseWriter, r *http.Request, err error) {
 		if errors.Is(err, errUnknown) {
 			bad(410, "The other Europa doesn't know this computer any more. Connect again, with a new code.")
+		} else if r.Context().Err() == nil && instead != nil {
+			f.missed(true)
+			instead(w, in)
 		} else if r.Context().Err() == nil {
 			bad(503, errFar.Error())
 		}
@@ -373,11 +457,16 @@ func (f *Far) listen(ctx context.Context, c connection) {
 		res, err := f.ask(one, c, "GET", "live", nil)
 		if err == nil && res.StatusCode == 200 {
 			if lost {
-				f.app.tell("far", map[string]bool{"ok": true})
+				f.say(c, "ok", true)
 			}
 			pause, lost = time.Second, false
-			go f.app.friends.lookAgain()
-			f.hear(res.Body, stop)
+			if c.All {
+				go f.pull(true)
+				f.app.send(event{"friends", nil})
+			} else {
+				go f.app.friends.lookAgain()
+			}
+			f.hear(res.Body, c, stop)
 		}
 		if err == nil {
 			res.Body.Close()
@@ -387,12 +476,12 @@ func (f *Far) listen(ctx context.Context, c connection) {
 			return
 		}
 		if err == nil && res.StatusCode == 401 {
-			f.app.tell("far", map[string]bool{"gone": true})
+			f.say(c, "gone", true)
 			return
 		}
 		if !lost && pause > time.Second { // a short break isn't worth a word
 			lost = true
-			f.app.tell("far", map[string]bool{"ok": false})
+			f.say(c, "ok", false)
 		}
 		select {
 		case <-ctx.Done():
@@ -402,7 +491,14 @@ func (f *Far) listen(ctx context.Context, c connection) {
 	}
 }
 
-func (f *Far) hear(from io.Reader, stop func()) {
+// say tells the window about the line, when it's that library it shows.
+func (f *Far) say(c connection, what string, yes bool) {
+	if !c.Off {
+		f.app.tell("far", map[string]bool{what: yes})
+	}
+}
+
+func (f *Far) hear(from io.Reader, c connection, stop func()) {
 	quiet := time.AfterFunc(50*time.Second, stop) // it says something every 20 seconds
 	defer quiet.Stop()
 	in := bufio.NewScanner(from)
@@ -415,9 +511,16 @@ func (f *Far) hear(from io.Reader, stop func()) {
 		}
 		if s, ok := strings.CutPrefix(in.Text(), "event: "); ok {
 			name = s
-		} else if s, ok := strings.CutPrefix(in.Text(), "data: "); ok && farEvents[name] && json.Valid([]byte(s)) {
+		} else if s, ok := strings.CutPrefix(in.Text(), "data: "); ok && c.All && homeEvents[name] && json.Valid([]byte(s)) {
+			if strings.HasPrefix(name, "friend") {
+				f.app.send(event{name, json.RawMessage(s)})
+			} else {
+				go f.pull(true)
+			}
+			name = ""
+		} else if ok && farEvents[name] && !c.Off && json.Valid([]byte(s)) {
 			f.app.send(event{name, json.RawMessage(s)})
-			if name == "playlists" {
+			if name == "playlists" && !c.All {
 				go f.app.friends.lookAgain()
 			}
 			name = ""

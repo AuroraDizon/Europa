@@ -187,7 +187,7 @@ func TestAnotherEuropa(t *testing.T) {
 			t.Error(x, s)
 		}
 	}
-	for _, x := range []string{"POST quit", "POST update/now", "POST skins/add?name=x", "POST autostart?on=1", "POST far/leave", "POST friends/invite", "POST friends/say", "GET opened", "GET settings-x"} {
+	for _, x := range []string{"POST quit", "POST update/now", "POST skins/add?name=x", "POST autostart?on=1", "POST far/leave", "GET opened", "GET settings-x"} {
 		m, w, _ := strings.Cut(x, " ")
 		if s := (client{t, srv.URL, &http.Client{}, key}).do(m, w, nil, nil); s != 404 {
 			t.Error("another computer could", x, s)
