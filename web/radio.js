@@ -1,10 +1,10 @@
 // Internet radio: stations found by name, or added by their address. Next and previous go to another station.
-import {S, $} from './app.js';
+import {S, $, own} from './app.js';
 
 let U, all = [], found = null, body = null, asked = '';
 export const meet = t => { U ||= t; };
 const e = s => U.esc(s);
-export const track = s => ({id: s.id, t: s.t, a: s.a || 'Radio', al: '', len: 0, c: true, f: 'radio', live: true});
+export const track = s => ({id: s.id, t: s.t, a: s.a || 'Radio', al: '', len: 0, c: true, f: 'radio', live: true, h: own()});
 export async function load() { all = await U.api('radio'); for (const s of all) S.by.set(s.id, track(s)); return all; }
 export async function changed() { await load().catch(() => { }); if (S.tab === 'radio' && !found && document.activeElement?.id !== 'r-add') paint(); }
 export async function draw(b) { body = b; found = null; b.innerHTML = '<p>One moment…</p>'; try { await load(); } catch (x) { b.innerHTML = `${U.top()}<div class="note bad">${e(x.message)}</div>`; b.onclick = U.topped; return; } if (S.tab === 'radio') paint(); }

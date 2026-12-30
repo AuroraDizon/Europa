@@ -68,11 +68,11 @@ A YouTube playlist can be brought in with **Import a playlist** (public or unlis
 
 The loop button under a video loops it, or its whole playlist. Starting music closes the video.
 
-## Music on the phone itself
+## Europa on the phone alone
 
-On Android, Europa also plays the songs that are already on the phone, without any computer: choose **On this phone** when you first open it, and allow it to see your music. They can stand in one queue with your computer's songs, have playlists and audiobooks of their own, and stay where they are.
+On Android, Europa also plays the songs that are already on the phone, without any computer: choose **On this phone** when you first open it, and allow it to see your music. They can stand in one queue with your computer's songs, have playlists and audiobooks of their own, and stay where they are. Podcasts, radio, videos and friends work on the phone alone as well: the app has the whole of Europa inside. Videos open in the YouTube app. CDs, Last.fm, importing YouTube playlists and listening together need Europa on a computer.
 
-To have both, connect to Europa on a Windows or Linux computer under **More** › *Connect to a computer*. The buttons at the top of the Library then switch between **This phone** and **My computer**. Videos, podcasts, radio and friends come from the computer.
+To have both, connect to Europa on a Windows or Linux computer under **More** › *Connect to a computer*. The buttons at the top of the Library then switch between **This phone** and **My computer**. They do the same for videos, podcasts, radio and friends, so a computer that's off never leaves the phone empty.
 
 ## The widget
 
@@ -142,16 +142,16 @@ Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) 
 Go 1.27 or newer. In PowerShell set `$env:GOOS` and so on instead of writing them in front.
 
 ```sh
-python tools/winres.py europa.ico 1.2.0
+python tools/winres.py europa.ico 1.2.1
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o dist/Europa.exe .
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa-linux .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/europa-arm64 .
 go test .
 ```
 
-Android: see the top of `android/build.sh`. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
+Android: see the top of `android/build.sh`. The app carries this same program for the phone's processor (`phone.go`), and starts it itself. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
 
-Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.2.0 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
+Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.2.1 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
 
 ## Reporting problems
 

@@ -5,31 +5,40 @@ import android.content.SharedPreferences;
 import java.io.*;
 import java.net.*;
 import java.nio.charset.StandardCharsets;
+import java.util.*;
 
-/** Talks to Europa on the computer with the music. */
+/** Talks to Europa: on the computer with the music, or the one that runs on this phone. */
 final class Net {
     static final class Reply { int status; byte[] body = new byte[0]; String type; String text() { return new String(body, StandardCharsets.UTF_8); } }
 
     static SharedPreferences prefs(Context c) { return c.getSharedPreferences("europa", 0); }
     static String url(Context c) { return prefs(c).getString("url", ""); }
     static String key(Context c) { return prefs(c).getString("key", ""); }
-    static String audio(Context c, String id) { return url(c) + "/api/audio?id=" + id; }
+    /** Whether podcasts, radio, videos and friends are the phone's own now, and not the computer's. */
+    static boolean here(Context c) { return url(c).isEmpty() || prefs(c).getBoolean("here", false); }
+    static String audio(String base, String id) { String[] f = id.split("_"); return id.startsWith("f_") && f.length == 3 ? base + "/api/friends/audio?f=" + f[1] + "&id=" + f[2] : base + "/api/audio?id=" + id; }
+
+    /** What opens the door: a key for another computer, and what a window would send for the engine on this phone. */
+    static Map<String, String> headers(String key) {
+        Map<String, String> h = new HashMap<>(); String[] k = key.split(":"); if (!key.startsWith("engine:")) { h.put("Authorization", "Bearer " + key); return h; }
+        h.put("Cookie", "europa_" + k[1] + "=" + k[2]); h.put("Origin", "http://127.0.0.1:" + k[1]); return h;
+    }
 
     static HttpURLConnection open(String url, String key, String method) throws IOException {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
         h.setConnectTimeout(8000); h.setReadTimeout(60000); h.setRequestMethod(method); h.setInstanceFollowRedirects(false);
-        h.setRequestProperty("Authorization", "Bearer " + key);
+        for (Map.Entry<String, String> x : headers(key).entrySet()) h.setRequestProperty(x.getKey(), x.getValue());
         return h;
     }
 
     /** Asks for something. When the computer can't be reached the status is 0. */
-    static Reply ask(String url, String key, String method, String body) {
+    static Reply ask(String url, String key, String method, String body) { return ask(url, key, method, body.getBytes(StandardCharsets.UTF_8)); }
+    static Reply ask(String url, String key, String method, byte[] b) {
         Reply r = new Reply();
         HttpURLConnection h = null;
         try {
             h = open(url, key, method);
             if (!method.equals("GET")) {
-                byte[] b = body.getBytes(StandardCharsets.UTF_8);
                 h.setDoOutput(true); h.setFixedLengthStreamingMode(b.length); h.setRequestProperty("Content-Type", "application/json");
                 try (OutputStream o = h.getOutputStream()) { o.write(b); }
             }
@@ -41,6 +50,8 @@ final class Net {
         return r;
     }
 
+    static Reply api(Context c, boolean home, String method, String path, String body) { return api(c, home, method, path, body.getBytes(StandardCharsets.UTF_8)); }
+    static Reply api(Context c, boolean home, String method, String path, byte[] body) { if (!home) return ask(url(c) + "/" + path, key(c), method, body); return Engine.up(c) ? ask(Engine.url() + "/" + path, Engine.key(), method, body) : new Reply(); }
     static Reply api(Context c, String method, String path, String body) { return ask(url(c) + "/" + path, key(c), method, body); }
 
     static long copy(InputStream in, OutputStream out) throws IOException {

@@ -17,11 +17,15 @@ const long = s => { const m = Math.round(s / 60); return m < 60 ? m + ' min' : `
 const replies = new Map(); let calls = 0;
 if (native) { window.europaReply = (id, status, text) => { replies.get(id)?.({status, text}); replies.delete(id); }; window.europaEvent = d => dispatchEvent(new CustomEvent('europa', {detail: d})); }
 export class Trouble extends Error { constructor(m, s) { super(m); this.status = s; } }
-export async function api(what, body, method = body === undefined ? 'GET' : 'POST') {
+// On a phone there are two to ask: Europa on the phone, and the computer it may be connected to. The library is the
+// computer's (the phone's own songs come from Android); the other pages follow the choice above them.
+const atHome = what => !!native && (/^update/.test(what) || S.src === 'phone' && !/^(library|playlists|heard|books)/.test(what));
+const base64 = async b => { const a = new Uint8Array(b instanceof Blob ? await b.arrayBuffer() : b); let s = ''; for (let i = 0; i < a.length; i += 32768) s += String.fromCharCode(...a.subarray(i, i + 32768)); return btoa(s); };
+export async function api(what, body, method = body === undefined ? 'GET' : 'POST', home = atHome(what)) {
   let status, text; const raw = body instanceof Blob || body instanceof ArrayBuffer, send = body === undefined || raw ? body : JSON.stringify(body);
-  if (native) ({status, text} = await new Promise(r => { replies.set(++calls, r); native.call(calls, method, 'api/' + what, send ?? ''); }));
+  if (native) ({status, text} = await (async () => { const b = raw ? await base64(body) : ''; return new Promise(r => { replies.set(++calls, r); raw ? native.sendAt(calls, home, 'api/' + what, b) : native.callAt(calls, home, method, 'api/' + what, send ?? ''); }); })());
   else try { const r = await fetch('api/' + what, {method, body: send}); status = r.status; text = await r.text(); } catch { status = 0; }
-  if (!status) throw new Trouble(native ? S.linked ? 'Your music’s computer can’t be reached.' : 'For this, connect to Europa on a computer first. You can do that under More.' : 'Europa isn’t answering. Was it closed?', 0);
+  if (!status) throw new Trouble(native ? home ? 'This part of Europa isn’t running. Close the app and open it again.' : S.linked ? 'Your music’s computer can’t be reached.' : 'For this, connect to Europa on a computer first. You can do that under More.' : 'Europa isn’t answering. Was it closed?', 0);
   let v = text; try { v = JSON.parse(text); } catch { }
   if (status >= 400) throw new Trouble(v?.error || 'That didn’t work.', status);
   return v;
@@ -30,7 +34,7 @@ const post = (what, body = {}) => api(what, body);
 /** Playlists are kept by the computer, or on the phone when they were made there or hold a song that's only there. */
 const saveList = p => native && (p.here || !p.id && (!S.linked || (p.tracks.length ? p.tracks.some(mine) : S.src === 'phone'))) ? phone.save(p) : post('playlists/save', p);
 const listsFor = ids => ids.some(mine) ? S.lists.filter(p => p.here) : S.lists; // the computer doesn't know the phone's songs
-async function startAgain(ids) { for (const i of ids) delete S.progress[i]; const own = ids.filter(mine), other = ids.filter(x => !mine(x)); if (own.length) phone.restart(own); if (other.length) await post('progress', {clear: other}); }
+async function startAgain(ids) { for (const i of ids) delete S.progress[i]; const own = ids.filter(mine), other = ids.filter(x => !mine(x)); if (own.length) phone.restart(own); if (other.length) await api('progress', {clear: other}, 'POST', false); }
 async function asBook(ids, on) { if (mine(ids[0])) { phone.book(ids, on); await loadPhone(); } else await post('books', {ids, on}); await load(); }
 
 // ---- what's known
@@ -52,6 +56,8 @@ function recall(v) {
   S.look = {...LOOK, ...v?.look}; if (S.eq.length !== 10) S.eq = Array(10).fill(0);
 }
 
+/** A phone that's showing what's its own: Europa runs on it, as on a computer. */
+export const own = () => !!native && S.src === 'phone';
 export const song = id => S.by.get(id);
 export const now = () => song(S.queue[S.i]);
 export const who = t => t?.a || t?.aa || t?.al || 'Unknown artist';
@@ -90,7 +96,7 @@ function pick(accept, multiple) { const f = $('#file'); f.accept = accept; f.mul
 // ---- playing
 
 export let engine; let ring, winamp = null, heard = null, holdTimer;
-const about = id => { const t = song(id); return {id, t: t?.t || '', a: who(t), al: t?.al || '', c: !!t?.c && !S.look.plain, len: Math.round((t?.len || 0) * 1000), f: t?.f || '', r: isTalk(t), at: Math.round(resumeAt(id) * 1000)}; };
+const about = id => { const t = song(id); return {id, t: t?.t || '', a: who(t), al: t?.al || '', c: !!t?.c && !S.look.plain, len: Math.round((t?.len || 0) * 1000), f: t?.f || '', r: isTalk(t), h: !!t?.h, at: Math.round(resumeAt(id) * 1000)}; };
 
 const keyOf = ids => ids.length ? `${ids.length} ${ids[0]} ${ids.at(-1)}` : '-';
 /** The big Play button of what's on is a Pause button. */
@@ -172,7 +178,7 @@ let slowFor = 0; // half seconds that a song has kept us waiting
 function waiting() { const w = engine.waiting; if (!w && slowFor < 2) { slowFor = 0; return; } slowFor = w ? slowFor + 1 : 0; const t = now(); if (!slowFor) ring.song(t ? t.t : 'Europa', under(t)); else if (slowFor === 2) ring.song(t ? t.t : 'Europa', 'Loading…'); else if (slowFor === 20) ring.song(t ? t.t : 'Europa', 'Still loading…'); }
 function songChanged() {
   slowFor = 0;
-  const t = now(); if (native && t?.c && mine(t.id) && !t.seen) { t.seen = true; const i = new Image(); i.onerror = () => { t.c = false; if (now() === t) songChanged(); }; i.src = cover(t); } clearInterval(airTimer); if (t?.live && S.web) { const f = () => engine.playing && api('radio/now?id=' + t.id).then(x => { if (x.title && S.onAir[t.id] !== x.title) { S.onAir[t.id] = x.title; if (now()?.id === t.id) onAirNow(t.id); } }).catch(() => { }); setTimeout(f, 3000); airTimer = setInterval(f, 15000); } engine.rate(isTalk(t) ? S.speed : 1); engine.repeat(isTalk(t) || t?.far ? 'off' : S.repeat); buttons(); ring.song(t ? t.t : 'Europa', under(t));
+  const t = now(); if (native && t?.c && mine(t.id) && !t.seen) { t.seen = true; const i = new Image(); i.onerror = () => { t.c = false; if (now() === t) songChanged(); }; i.src = cover(t); } clearInterval(airTimer); if (t?.live && S.web) { const f = () => engine.playing && api('radio/now?id=' + t.id, undefined, 'GET', native ? !!t.h : false).then(x => { if (x.title && S.onAir[t.id] !== x.title) { S.onAir[t.id] = x.title; if (now()?.id === t.id) onAirNow(t.id); } }).catch(() => { }); setTimeout(f, 3000); airTimer = setInterval(f, 15000); } engine.rate(isTalk(t) ? S.speed : 1); engine.repeat(isTalk(t) || t?.far ? 'off' : S.repeat); buttons(); ring.song(t ? t.t : 'Europa', under(t));
   const a = $('#art'); const art = !!t?.c && !S.look.plain; a.classList.toggle('has', art); $('.name').classList.toggle('over', art); if (t?.c && S.look.art) a.style.backgroundImage = `url("${cover(t, false)}")`;
   const m = $('#mini'); m.hidden = !t; if (t) { m.innerHTML = `${pic(t, 20)}<button class="txt" style="text-align:left"><b>${esc(t.t)}</b><small>${esc(who(t))}</small></button><button class="icon go" aria-label="Play or pause">${icon(engine.playing ? 'pause' : 'play', 22)}</button><button class="icon nx" aria-label="Next song">${icon('next')}</button>`; $('.go', m).onclick = () => act('play'); $('.nx', m).onclick = () => act('next'); $('.txt', m).onclick = () => open(''); }
   if (t?.far) $('.name').classList.toggle('over', false);
@@ -186,7 +192,7 @@ function progress() { ring.time(engine.time, now()?.live ? 0 : length(), now()?.
 
 const slim = () => innerWidth <= 760;
 const sharing_ = () => slim() && !S.web; // Europa's own window made narrow has too many places for one row: podcasts and radio share one
-const TABS = () => [['library', 'Library', 'library'], ['lists', 'Playlists', 'lists'], ['queue', 'Queue', 'queue'], ...(native && !S.linked ? [] : [['videos', 'Videos', 'video'], ['podcasts', 'Podcasts', 'cast'], ...(sharing_() ? [] : [['radio', 'Radio', 'radio']]), ['friends', 'Friends', 'friends']]), ...(S.remote || S.far ? [] : [['disc', 'CD', 'disc']]), ...(S.remote ? [] : [['phone', 'Phone', 'phone']]), ...(native ? [] : [['eq', 'Sound', 'eq']]), ['look', native ? 'More' : 'Settings', 'look']];
+const TABS = () => [['library', 'Library', 'library'], ['lists', 'Playlists', 'lists'], ['queue', 'Queue', 'queue'], ['videos', 'Videos', 'video'], ['podcasts', 'Podcasts', 'cast'], ...(sharing_() ? [] : [['radio', 'Radio', 'radio']]), ['friends', 'Friends', 'friends'], ...(S.remote || S.far ? [] : [['disc', 'CD', 'disc']]), ...(S.remote ? [] : [['phone', 'Phone', 'phone']]), ...(native ? [] : [['eq', 'Sound', 'eq']]), ['look', native ? 'More' : 'Settings', 'look']];
 function tabs() { $('#tabs').innerHTML = TABS().map(([k, n, i]) => `<button data-tab="${k}" class="${S.tab === k || k === 'podcasts' && S.tab === 'radio' && sharing_() ? 'on' : ''}" aria-pressed="${S.tab === k}">${icon(i, 24)}<span>${n}</span></button>`).join(''); }
 /** One step back inside a page; says whether there was one. */
 function stepBack() { const p = {radio: radioPart, podcasts: podPart, friends: friendPart, videos: videoPart}[S.tab]; if (p?.back()) return true; if (S.arg) { open(S.tab); return true; } return false; }
@@ -195,8 +201,13 @@ export function open(tab, arg) {
   S.tab = tab; S.arg = arg; document.body.classList.toggle('open', !!tab); $('#panel').hidden = !tab; tabs(); draw();
   if (native) native.depth(tab ? arg ? 2 : 1 : 0);
 }
+/** Above the pages of a phone with a computer: whose they are. */
+function whose() {
+  let w = $('#whose'); if (!native) return; if (!w) { w = document.createElement('div'); w.id = 'whose'; $('#body').before(w); w.onclick = e => { const k = e.target.dataset.src; if (k && k !== S.src) { source(k); S.arg = null; draw(); if (friendPart) friendPart.changed(); } }; }
+  w.hidden = !S.linked || !/^(library|videos|podcasts|radio|friends)$/.test(S.tab) || !!S.arg?.s; w.innerHTML = w.hidden ? '' : `<div class="seg" role="group" aria-label="Whose">${[['phone', 'This phone'], ['server', 'My computer']].map(([k, n]) => `<button data-src="${k}" class="${S.src === k ? 'on' : ''}" aria-pressed="${S.src === k}">${n}</button>`).join('')}</div>`;
+}
 function draw() {
-  if (!S.tab) return; clearInterval(draw.timer); const b = $('#body'); b.innerHTML = ''; b.onscroll = b.onclick = b.oninput = b.onchange = null; /* what the page before listened to */ b.scrollTop = 0; shownIDs = [];
+  if (!S.tab) return; whose(); clearInterval(draw.timer); const b = $('#body'); b.innerHTML = ''; b.onscroll = b.onclick = b.oninput = b.onchange = null; /* what the page before listened to */ b.scrollTop = 0; shownIDs = [];
   $('#title').textContent = {library: 'Library', lists: 'Playlists', queue: 'Queue', videos: 'Videos', friends: 'Friends', podcasts: 'Podcasts', radio: 'Radio', disc: 'CDs', phone: 'Phone & sharing', eq: 'Sound', look: native ? 'More' : 'Settings'}[S.tab];
   ({library: drawLibrary, lists: drawLists, queue: drawQueue, videos: () => drawVideos(b), friends: () => drawFriends(b), podcasts: () => drawPodcasts(b), radio: () => drawRadio(b), disc: () => drawDisc(b), phone: drawPhone, eq: drawSound, look: drawLook})[S.tab](b);
 }
@@ -273,7 +284,6 @@ function noneHere(b) {
   e.onclick = guard(async x => { const p = x.target.dataset.p; if (p === 'ask') native.phoneAsk(); if (p === 'settings') native.phoneSettings(); if (p === 'look') { await loadPhone(); sources(); draw(); if (!S.mine.length) toast('No songs found yet. Just copied ones can take a minute.'); } }); b.append(e);
 }
 function drawLibrary(b) {
-  if (native && S.linked && !S.arg?.s) { const c = make(`<div class="seg" role="group" aria-label="Whose music" style="margin-top:0">${[['phone', 'This phone'], ['server', 'My computer']].map(([k, n]) => `<button data-src="${k}" class="${S.src === k ? 'on' : ''}" aria-pressed="${S.src === k}">${n}</button>`).join('')}</div>`); c.onclick = e => { const k = e.target.dataset.src; if (k && k !== S.src) { source(k); draw(); } }; b.append(c); }
   if (native && S.src === 'phone' && !S.tracks.length) return noneHere(b);
   if (!S.tracks.some(t => !t.loose)) {
     const e = empty(S.scanning ? 'Looking for your music…' : S.remote ? 'No music yet' : 'Where’s your music?', S.scanning ? 'Songs show up here as soon as they’re found.' : S.remote ? 'Add a music folder in Europa on your computer.' : 'Choose the folder your songs are in. Europa leaves them where they are, and only changes one when you edit it.', S.scanning || S.remote ? '' : `<button class="btn main">${S.far ? 'Add a folder' : 'Choose a folder'}</button>${S.far ? '' : `<button class="btn" data-a="far">${S.known ? 'Go to ' + esc(farName()) + '’s music' : 'Connect to another Europa'}</button>`}`); b.append(e); $('.btn', e)?.addEventListener('click', addFolder); $('[data-a=far]', e)?.addEventListener('click', guard(async () => S.known ? backFar() : connectFar())); return;
@@ -320,7 +330,10 @@ const topTools = {top: () => sharing_() ? `<div class="seg" style="margin-top:0"
 let podPart; const podTools = async () => { if (!podPart) { const m = await import('./podcasts.js'); m.meet({esc, api, post, toast, guard, ask, menu, many, ago, long, icon, play, act, songMenu, speed: setSpeed, ...topTools}); podPart = m; } return podPart; };
 async function drawPodcasts(b) { const p = await podTools(); if (S.tab === 'podcasts') p.draw(b); }
 /** Episodes in the queue aren't in the library: what they're called is asked for. */
-async function episodes(ids) { if (ids.some(x => x.startsWith('r_') && !song(x))) await (await radioTools()).load(); const l = ids.filter(x => x.startsWith('p_') && !song(x)); if (l.length) { const p = await podTools(); for (const x of await api('podcasts/episodes?ids=' + l.join(','))) S.by.set(x.id, p.track(x)); } }
+async function episodes(ids) {
+  if (native && S.linked) { const was = S.src; for (const k of ['phone', 'server']) { S.src = k; await episodesOf(ids).catch(() => { }); } S.src = was; } else await episodesOf(ids);
+}
+async function episodesOf(ids) { if (ids.some(x => x.startsWith('r_') && !song(x))) await (await radioTools()).load(); const l = ids.filter(x => x.startsWith('p_') && !song(x)); if (l.length) { const p = await podTools(); for (const x of await api('podcasts/episodes?ids=' + l.join(','))) S.by.set(x.id, p.track(x)); } }
 function drawGroup(b, a) {
   if (a.book) return drawBook(b, a);
   const t = a.s.find(t => t.c), ids = a.s.map(t => t.id); shownIDs = ids;
@@ -406,7 +419,7 @@ const updateWords = () => { const u = S.update || {}; return u.stage === 'gettin
 const paintMore = guard(async d => {
   if (S.web) {
     const c = native ? JSON.parse(native.connection()) : null, kept = [...S.kept].filter(song);
-    d.innerHTML = `${native ? `<h2>On this phone</h2><p>${S.mine.length ? `${many(S.mine.length, 'song')} of the phone’s own.` : phone.allowed() ? 'No songs of the phone’s own.' : 'Europa hasn’t been allowed to see the phone’s own songs. Open Library to change that.'}</p><p>${kept.length ? `${many(kept.length, 'song')} kept here. They play without a connection.` : S.linked ? 'Press ••• next to a song of your computer’s, an album or a playlist and choose “Keep on this phone”. It then plays without a connection.' : ''}</p>${kept.length ? '<div class="row gap"><button class="btn" data-a="play">Play them</button><button class="btn" data-a="drop">Remove all</button></div>' : ''}<h2>${S.linked ? 'Connection' : 'Your computer’s music'}</h2><p>${S.linked ? esc(c.url) : 'Europa on a Windows or Linux computer can play its music here too, and brings videos, podcasts, radio and friends along. It’s optional.'}</p><div class="row gap"><button class="btn" data-a="link">${S.linked ? 'Connect to another computer' : 'Connect to a computer'}</button>${S.linked ? '<button class="btn" data-a="leave">Disconnect</button>' : ''}</div>` : ''}<h2>About</h2><p>Europa ${esc(native ? native.version() : S.version)}, by Solless.</p><div class="row gap"><button class="btn" data-a="report">Report a problem</button></div>`;
+    d.innerHTML = `${native ? `<h2>On this phone</h2><p>${S.mine.length ? `${many(S.mine.length, 'song')} of the phone’s own.` : phone.allowed() ? 'No songs of the phone’s own.' : 'Europa hasn’t been allowed to see the phone’s own songs. Open Library to change that.'}</p><p>${kept.length ? `${many(kept.length, 'song')} kept here. They play without a connection.` : S.linked ? 'Press ••• next to a song of your computer’s, an album or a playlist and choose “Keep on this phone”. It then plays without a connection.' : ''}</p>${kept.length ? '<div class="row gap"><button class="btn" data-a="play">Play them</button><button class="btn" data-a="drop">Remove all</button></div>' : ''}<h2>${S.linked ? 'Connection' : 'Your computer’s music'}</h2><p>${S.linked ? esc(c.url) : 'Europa on a Windows or Linux computer can play its music here too, with its podcasts, videos, radio and friends too. This phone works without it.'}</p><div class="row gap"><button class="btn" data-a="link">${S.linked ? 'Connect to another computer' : 'Connect to a computer'}</button>${S.linked ? '<button class="btn" data-a="leave">Disconnect</button>' : ''}</div>` : ''}<h2>About</h2><p>Europa ${esc(native ? native.version() : S.version)}, by Solless.</p><div class="row gap"><button class="btn" data-a="report">Report a problem</button></div>`;
     d.onclick = guard(async e => { const a = e.target.dataset.a; if (a === 'report') writeReport(); if (a === 'link') connect('', '', '', true); if (a === 'play') play(kept); if (a === 'drop' && await ask('Remove all songs from this phone?', 'They stay on your computer.', {yes: 'Remove'})) unkeep([...S.kept]); if (a === 'leave' && await ask('Disconnect from this computer?', 'The copies of its songs are removed from this phone. The phone’s own songs and playlists stay. To connect again you’ll need a new code.', {yes: 'Disconnect'})) native.leave(); }); return;
   }
   const paint = async () => {
@@ -470,7 +483,7 @@ function followSong(t, on, pos) {
 async function followVideo(v, on, pos) { engine.pause(); (await videoTools()).follow(v, on, pos); }
 // friends see what's on; the others in the room follow it
 let onAir = ''; function noted() {
-  popout(); if (S.web) return; friendPart?.state(); const v = videoPart?.showing(), t = now(), x = v?.playing ? {kind: 'video', title: v.title, by: v.who, left: v.len - v.pos} : engine.playing && t ? {kind: 'music', note: !!S.far && !t.live && !t.far && !isTalk(t), title: t.live && S.onAir[t.id] || t.t, by: t.live ? t.t : t.a || t.aa || '', left: length() - engine.time} : {kind: '', title: '', by: '', left: 0}, k = x.kind + x.title;
+  popout(); if (S.web && !own()) return; friendPart?.state(); const v = videoPart?.showing(), t = now(), x = v?.playing ? {kind: 'video', title: v.title, by: v.who, left: v.len - v.pos} : engine.playing && t ? {kind: 'music', note: !!S.far && !t.live && !t.far && !isTalk(t), title: t.live && S.onAir[t.id] || t.t, by: t.live ? t.t : t.a || t.aa || '', left: length() - engine.time} : {kind: '', title: '', by: '', left: 0}, k = x.kind + x.title;
   if (k !== onAir) { onAir = k; post('friends/now', {...x, left: Number.isFinite(x.left) ? x.left : 0}).catch(() => { onAir = ''; }); }
 }
 let videoPart; const videoTools = async () => { videoPart ||= await import('./videos.js'); videoPart.meet({dragRows, move, esc, api, post, toast, guard, ask, menu, make, many, ago, icon, open, native, remember, told: noted, guest: () => !!friendPart?.guest(), steer: (...a) => friendPart?.steer(...a), leaveRoom: () => friendPart?.guest() ? (leaveRoom(), true) : false, shared: id => friendPart?.sharing('video', id), give: async (...a) => (await friendTools()).give(...a), pauseMusic: () => engine.playing && engine.pause()}); return videoPart; };
@@ -527,14 +540,18 @@ function updateCard() {
 const loadPhone = async () => { S.mine = await phone.songs(f => new Promise((ok, no) => { replies.set(++calls, r => r.status === 200 ? ok(r.text) : no(new Error('The phone’s songs couldn’t be read.'))); f(calls); })); };
 /** Which songs the library shows. All of them can be played, whichever it is. */
 function sources() { S.tracks = native && S.src === 'phone' ? S.mine : S.theirs; const l = [...S.mine, ...S.theirs]; S.order = new Map(l.map((t, i) => [t.id, i])); const apart = [...S.by].filter(([k]) => /^[pfrl]_/.test(k)); S.by = new Map([...l.map(t => [t.id, t]), ...apart]); }
-function source(k) { if (!S.linked) return; S.src = k; localStorage.setItem('europa.src', k); sources(); }
+function source(k) { if (!S.linked) return; S.src = k; native.here(k === 'phone'); localStorage.setItem('europa.src', k); sources(); }
 const take = l => { S.theirs = l.tracks; sources(); S.scanning = l.scanning; S.folders = l.folders; };
-async function load() { if (native && !S.linked) { take({tracks: [], scanning: false, folders: []}); S.progress = phone.progress(); return loadLists(); } const l = await api('library'); if (native) native.store('library', JSON.stringify(l)); S.away = false; take(l); S.progress = await api('progress').catch(() => S.progress); if (native) S.progress = {...S.progress, ...phone.progress()}; await loadLists(); }
+async function load() { if (native && !S.linked) { take({tracks: [], scanning: false, folders: []}); S.progress = {...await api('progress').catch(() => ({})), ...phone.progress()}; return loadLists(); } const l = await api('library'); if (native) native.store('library', JSON.stringify(l)); S.away = false; take(l); if (!native) S.progress = await api('progress').catch(() => S.progress); else { const [a, c] = await Promise.all([false, true].map(home => api('progress', undefined, 'GET', home).catch(() => S.progress))); S.progress = {...c, ...a, ...phone.progress()}; } await loadLists(); }
 function loadKept() { // a phone keeps a copy of the list, so that it opens at once and also without a connection
   const l = S.linked && native?.stored('library'); if (!l) return false; try { take(JSON.parse(l)); S.progress = phone.progress(); S.lists = [...phone.lists(), ...JSON.parse(localStorage.getItem('europa.lists') || '[]')]; } catch { return false; }
   load().then(() => { refresh('library', 'lists', 'queue'); songChanged(); }).catch(e => { if (e.status === 401) { native.forget(); sessionStorage.setItem('europa.why', '1'); location.reload(); } else { S.away = true; toast('Your computer can’t be reached. Songs on this phone still play.'); } }); return true;
 }
 function live() {
+  if (native) addEventListener('europa', guard(async e => { // what Europa on this phone tells
+    const {kind, name, data} = e.detail; if (kind !== 'live') return; if (name === 'update') { S.update = data; updateCard(); return; } if (name === 'ready') { api('update').then(x => { S.update = x; updateCard(); }).catch(() => { }); return; } if (!own()) return;
+    if (name === 'videos') videoPart?.changed(); if (name === 'podcasts') podPart?.changed(); if (name === 'radio') { if (data?.id) { S.onAir[data.id] = data.title; onAirNow(data.id); } else radioPart?.changed(); } if (name === 'friends' && (friendPart || data?.new)) await (await friendTools()).changed(data);
+  }));
   if (S.remote && !native) addEventListener('focus', () => load().then(() => refresh('library', 'lists')).catch(() => { })); if (S.web) return;
   const e = new EventSource('api/live'); let lost;
   const on = (n, fn) => e.addEventListener(n, x => guard(fn)(JSON.parse(x.data)));
@@ -602,7 +619,7 @@ const linked = guard(async () => { // the app was opened with one
 /** The first time on a phone: its own music, a computer's, or both. */
 function welcome() {
   const c = $('#connect'); document.body.classList.remove('loading'); $('#app').hidden = true; c.hidden = false; native.depth(0);
-  c.innerHTML = '<form><img src="icon.png" alt=""><h1>EUROPA</h1><p>Where’s your music? You can always add the other one later.</p><button class="btn main" type="button" data-w="phone">On this phone</button><button class="btn" type="button" data-w="far">On my computer</button><p style="font-size:13px">For music on a computer, Europa has to be installed there too, on Windows or Linux.</p></form>';
+  c.innerHTML = '<form><img src="icon.png" alt=""><h1>EUROPA</h1><p>Where’s your music? You can always add the other one later.</p><button class="btn main" type="button" data-w="phone">On this phone</button><button class="btn" type="button" data-w="far">On my computer</button><p style="font-size:13px">Videos, podcasts, radio and friends work either way. For music on a computer, Europa has to be installed there too, on Windows or Linux.</p></form>';
   $('form', c).onclick = e => { const w = e.target.dataset.w; if (w === 'far') connect('', '', '', true); if (w === 'phone') onlyPhone(); };
 }
 const onlyPhone = () => { localStorage.setItem('europa.phone', '1'); if (!phone.allowed()) sessionStorage.setItem('europa.ask', '1'); location.reload(); };
@@ -623,7 +640,7 @@ const began = Date.now();
 async function start() {
   paintSky = sky($('#sky')); $('#shut').innerHTML = icon('close'); if (matchMedia('(pointer:coarse)').matches) document.body.classList.add('touch');
   S.remote = S.web = !!native; let v = {};
-  if (native) { S.kept = new Set(JSON.parse(native.kept())); S.linked = !!JSON.parse(native.connection()).url; S.src = S.linked ? localStorage.getItem('europa.src') || 'server' : 'phone';
+  if (native) { S.kept = new Set(JSON.parse(native.kept())); S.linked = !!JSON.parse(native.connection()).url; S.src = S.linked ? localStorage.getItem('europa.src') || 'server' : 'phone'; native.here(S.src === 'phone');
     if (!S.linked) { const why = sessionStorage.getItem('europa.why'); sessionStorage.removeItem('europa.why'); if (why || !localStorage.getItem('europa.phone')) { dress(); addEventListener('europa', e => e.detail.kind === 'link' && linked()); return await linked() || (why ? connect('This phone was disconnected. Make a new code.') : welcome()); } }
     await loadPhone().catch(oops); recall(JSON.parse(localStorage.getItem('europa.v1') || '{}')); }
   else try { v = await api('settings'); S.web = !!v.remote; S.known = v.far || null; S.far = S.known?.off ? null : S.known; S.remote = S.web || !!S.far && !S.far.full; S.version = v.version; S.windows = v.windows; S.autostart = v.autostart; S.canAutostart = v.canAutostart; S.browsers = v.browsers || []; recall(S.web ? JSON.parse(localStorage.getItem('europa.v1') || '{}') : v.settings); } catch (e) { dress(); if (e.status === 401 && !/icon/.test(e.message)) return connect(); document.body.classList.remove('loading'); $('#app').hidden = true; $('#connect').hidden = false; $('#connect').innerHTML = `<p>${esc(e.message)}</p>`; return; }

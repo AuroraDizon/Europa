@@ -19,7 +19,7 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-const appVersion = "1.2.0"
+const appVersion = "1.2.1"
 
 const firstPort = 47961 // the window's; other computers use sharePort
 
@@ -43,6 +43,7 @@ func main() {
 	port := flag.Int("port", 0, "port for phones and other computers (47960 unless you choose another)")
 	pretend := flag.String("pretend-cd", "", "use a folder of songs as if it were a CD drive (for testing)")
 	updated := flag.String("updated", "", "written once this version runs (used by updates)")
+	phone := flag.Bool("phone", false, "used by the Android app, which runs this program itself")
 	flag.Var(&music, "music", "add this music folder (can be given more than once)")
 	flag.Parse()
 	*pair = *pair || *pairFull
@@ -61,6 +62,9 @@ func main() {
 	}
 	if err := os.MkdirAll(*dir, 0o700); err != nil {
 		stopWith("Europa couldn't make its settings folder. " + err.Error())
+	}
+	if *phone {
+		beginPhone(*dir)
 	}
 	var files []string
 	for _, f := range flag.Args() {
@@ -147,6 +151,9 @@ func main() {
 	a.open(files)
 	go a.lib.watch()
 	go a.updates.watch()
+	if inPhone() {
+		go endWithApp(a)
+	}
 
 	switch {
 	case *noWindow:

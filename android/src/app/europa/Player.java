@@ -60,12 +60,15 @@ final class Player {
     void change(JSONArray q, int at) { String was = id(i); queue = q; i = at; dropNext(); if (song() == null) { wanted = false; stop(now); now = null; ready = false; from = 0; } else if (!id(i).equals(was)) { load(0); return; } keep(); tell(); prepareNext(); }
     private String id(int k) { JSONObject s = k >= 0 && k < queue.length() ? queue.optJSONObject(k) : null; return s == null ? "" : s.optString("id"); }
 
-    private MediaPlayer make(String id) throws IOException {
+    /** An episode, a station or a friend's song that comes from Europa on this phone. */
+    private static boolean home(JSONObject s) { return s != null && s.optBoolean("h"); }
+    private MediaPlayer make(JSONObject s) throws IOException {
+        String id = s.optString("id"); if (home(s) && !Engine.ready() && !Kept.has(c, id)) throw new IOException();
         MediaPlayer m = new MediaPlayer(); m.setAudioSessionId(sound); m.setWakeMode(c, PowerManager.PARTIAL_WAKE_LOCK);
         m.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());
         if (Phone.is(id)) { Uri u = Phone.uri(c, id); if (u == null) throw new IOException(); m.setDataSource(c, u); }
         else if (Kept.has(c, id)) try (FileInputStream f = new FileInputStream(Kept.song(c, id))) { m.setDataSource(f.getFD()); }
-        else m.setDataSource(c, Uri.parse(Net.audio(c, id)), Collections.singletonMap("Authorization", "Bearer " + Net.key(c)));
+        else m.setDataSource(c, Uri.parse(Net.audio(home(s) ? Engine.url() : Net.url(c), id)), Net.headers(home(s) ? Engine.key() : Net.key(c)));
         m.setOnErrorListener((x, a, b) -> { if (x == now) broken(); else if (x == next) dropNext(); else x.release(); return true; });
         m.setOnCompletionListener(x -> { if (x == now) over(); });
         return m;
@@ -77,8 +80,11 @@ final class Player {
         dropNext(); stop(now); now = null; ready = false; from = pos; fresh(); air = ""; JSONObject s = song(); if (pos == 0 && s != null) pos = from = s.optInt("at");
         if (s == null) { wanted = false; tell(); return; }
         if (wanted) take();
+        if (home(s) && !Engine.ready() && !Kept.has(c, id(i))) { // it's started first
+            int at = pos; net.execute(() -> { boolean ok = Engine.up(c); main.post(() -> { if (now != null || song() != s) return; if (ok) load(at); else { retries = 9; broken(); } }); }); keep(); tell(); return;
+        }
         try {
-            MediaPlayer m = now = make(id(i));
+            MediaPlayer m = now = make(s);
             m.setOnPreparedListener(x -> { if (x != now) return; ready = true; failed = 0; retries = 0; if (from > 0) x.seekTo(from, MediaPlayer.SEEK_CLOSEST); if (wanted) { x.start(); begun(); } tell(); });
             m.setOnSeekCompleteListener(x -> { if (x == now) tell(); }); m.prepareAsync();
             main.postDelayed(() -> { if (m == now && !ready) { retries = 9; broken(); } }, 45000); // Android itself would try for minutes
@@ -95,7 +101,7 @@ final class Player {
 
     private void prepareNext() { // so that the next song follows without a gap
         int k = after(); if (k < 0 || next != null || now == null || !ready) return;
-        try { MediaPlayer m = next = make(id(k)); nextAt = k; m.setOnPreparedListener(x -> { if (x == next && now != null) try { nextReady = true; now.setNextMediaPlayer(x); } catch (RuntimeException e) { dropNext(); } }); m.prepareAsync(); } catch (IOException | RuntimeException e) { dropNext(); }
+        try { MediaPlayer m = next = make(queue.optJSONObject(k)); nextAt = k; m.setOnPreparedListener(x -> { if (x == next && now != null) try { nextReady = true; now.setNextMediaPlayer(x); } catch (RuntimeException e) { dropNext(); } }); m.prepareAsync(); } catch (IOException | RuntimeException e) { dropNext(); }
     }
     private void over() {
         if (live()) { load(0); return; }
@@ -106,7 +112,7 @@ final class Player {
     }
 
     private void take() { audio.requestAudioFocus(focus); if (!Net.url(c).isEmpty()) wifi.acquire(); session.setActive(true); c.startForegroundService(new Intent(c, Playing.class)); }
-    void play() { if (song() == null) return; wanted = true; resume = false; failed = 0; if (now == null) { load(from); return; } take(); if (ready) { now.start(); pace(); begun(); } tell(); }
+    void play() { if (song() == null) return; wanted = true; resume = false; failed = 0; if (now == null) { load(from); return; } if (home(song()) && !Engine.ready() && !Kept.has(c, id(i))) { load(pos()); return; } take(); if (ready) { now.start(); pace(); begun(); } tell(); }
     private boolean live() { return id(i).startsWith("r_"); }
     void pause() { if (live()) { wanted = false; dropNext(); stop(now); now = null; ready = false; from = 0; wifi.release(); keep(); tell(); return; } // a station goes on without us
         far(); from = pos(); wanted = false; if (now != null && ready) try { if (now.isPlaying()) now.pause(); } catch (IllegalStateException ignored) { } wifi.release(); keep(); tell(); }
@@ -145,7 +151,7 @@ final class Player {
     // ---- what's been listened to
     private void fresh() { began = 0; heard = 0; last = -1; told = false; }
     /** What a station says it's playing. */
-    private void onAir() { String id = id(i); net.execute(() -> { Net.Reply r = Net.api(c, "GET", "api/radio/now?id=" + id, ""); if (r.status == 200) try { String t = new JSONObject(r.text()).optString("title"); main.post(() -> { if (id.equals(id(i)) && !t.equals(air)) { air = t; tell(); } }); } catch (JSONException ignored) { } }); }
+    private void onAir() { String id = id(i); boolean home = home(song()); net.execute(() -> { Net.Reply r = Net.api(c, home, "GET", "api/radio/now?id=" + id, ""); if (r.status == 200) try { String t = new JSONObject(r.text()).optString("title"); main.post(() -> { if (id.equals(id(i)) && !t.equals(air)) { air = t; tell(); } }); } catch (JSONException ignored) { } }); }
     private void begun() { pace(); if (live()) main.postDelayed(() -> { if (live()) onAir(); }, 3500); if (began != 0) return; began = System.currentTimeMillis() / 1000; report(id(i), 0); }
     private void tick() {
         main.postDelayed(this::tick, 1000); if (!wanted || now == null || !ready) { last = -1; return; }
@@ -159,7 +165,7 @@ final class Player {
         since = 0; JSONObject s = song(); if (s == null || !s.optBoolean("r")) return; int p = pos(), d = length(); if (p < 3000) return; String id = id(i); boolean end = d > 0 && p > d - Math.max(20000, d * .015);
         try { s.put("at", end ? 0 : p); } catch (JSONException ignored) { }
         if (Phone.is(id)) { Phone.progress(c, id, p / 1000., d / 1000., end); return; }
-        net.execute(() -> Net.api(c, "POST", "api/progress", "{\"id\":\"" + id + "\",\"pos\":" + p / 1000. + ",\"len\":" + d / 1000. + "}"));
+        boolean home = home(s); net.execute(() -> Net.api(c, home, "POST", "api/progress", "{\"id\":\"" + id + "\",\"pos\":" + p / 1000. + ",\"len\":" + d / 1000. + "}"));
     }
     void speed(float v) { speed = v; pace(); }
     private void pace() { JSONObject s = song(); float v = s != null && s.optBoolean("r") ? speed : 1; if (now != null && ready && wanted) try { if (now.getPlaybackParams().getSpeed() != v) now.setPlaybackParams(now.getPlaybackParams().setSpeed(v)); } catch (RuntimeException ignored) { } }
@@ -188,7 +194,7 @@ final class Player {
         session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE | PlaybackState.ACTION_SKIP_TO_NEXT | PlaybackState.ACTION_SKIP_TO_PREVIOUS | PlaybackState.ACTION_SEEK_TO | PlaybackState.ACTION_STOP)
             .setState(s == null ? PlaybackState.STATE_NONE : wanted ? ready ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_BUFFERING : PlaybackState.STATE_PAUSED, pos(), wanted && ready ? 1 : 0).build());
         if (s != null) {
-            String id = id(i); if (!id.equals(artOf)) { artOf = id; art = null; if (s.optBoolean("c")) net.execute(() -> { Bitmap b = null; File f = Kept.cover(c, id); if (Phone.is(id)) b = Phone.cover(c, id, 288); else if (f.isFile()) b = BitmapFactory.decodeFile(f.getPath()); else { Net.Reply r = Net.api(c, "GET", "api/cover?s=small&id=" + id, ""); if (r.status == 200) b = BitmapFactory.decodeByteArray(r.body, 0, r.body.length); } Bitmap got = b; main.post(() -> { if (id.equals(artOf) && got != null) { art = got; tell(); } }); }); }
+            String id = id(i); if (!id.equals(artOf)) { artOf = id; art = null; if (s.optBoolean("c")) net.execute(() -> { Bitmap b = null; File f = Kept.cover(c, id); if (Phone.is(id)) b = Phone.cover(c, id, 288); else if (f.isFile()) b = BitmapFactory.decodeFile(f.getPath()); else { Net.Reply r = Net.api(c, home(s), "GET", id.startsWith("f_") ? "api/friends/cover?f=" + id.split("_")[1] + "&id=" + id.split("_")[2] : "api/cover?s=small&id=" + id, ""); if (r.status == 200) b = BitmapFactory.decodeByteArray(r.body, 0, r.body.length); } Bitmap got = b; main.post(() -> { if (id.equals(artOf) && got != null) { art = got; tell(); } }); }); }
             MediaMetadata.Builder m = new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE, s.optString("t")).putString(MediaMetadata.METADATA_KEY_ARTIST, air.isEmpty() ? s.optString("a") : air).putString(MediaMetadata.METADATA_KEY_ALBUM, s.optString("al")).putLong(MediaMetadata.METADATA_KEY_DURATION, length());
             Bitmap cover = art != null ? art : Moon.cover(c); if (cover != null) m.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, cover); /* Europa itself, instead of Android's grey note */ session.setMetadata(m.build());
         }

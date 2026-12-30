@@ -33,7 +33,11 @@ public final class Main extends Activity {
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) { if (r.getUrl().toString().startsWith(HOME)) return false; try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (RuntimeException ignored) { } return true; }
             @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) { recreate(); return true; }
         });
-        web.setWebChromeClient(new WebChromeClient() { // only our own page, only the camera, and only while a code is scanned
+        live.start();
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> done, FileChooserParams p) { // a picture for the profile
+                if (picked != null) picked.onReceiveValue(null); picked = done; try { startActivityForResult(p.createIntent(), 14); return true; } catch (RuntimeException e) { picked = null; return false; }
+            } // only our own page, only the camera, and only while a code is scanned
             @Override public void onPermissionRequest(PermissionRequest r) {
                 if (!HOME.startsWith(r.getOrigin().toString()) || !Arrays.equals(r.getResources(), new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE})) { r.deny(); return; }
                 if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED) r.grant(r.getResources());
@@ -47,23 +51,23 @@ public final class Main extends Activity {
     private WebResourceResponse answer(Uri u) {
         String p = u.getPath() == null ? "" : u.getPath().substring(Math.min(1, u.getPath().length()));
         if (!u.toString().startsWith(HOME)) return none();
-        if (p.equals("api/cover") || p.equals("api/thumb") || p.equals("api/friends/pic")) {
-            String id = u.getQueryParameter("id"); if (id == null) return none(); if (Phone.is(id)) { byte[] b = Phone.picture(this, id, "small".equals(u.getQueryParameter("s")) ? 288 : 900); return b == null ? none() : new WebResourceResponse("image/jpeg", null, 200, "OK", Collections.singletonMap("Cache-Control", "max-age=3600"), new ByteArrayInputStream(b)); } File f = Kept.cover(this, id);
+        if (p.equals("api/cover") || p.equals("api/thumb") || p.equals("api/friends/pic") || p.equals("api/friends/cover")) {
+            String id = u.getQueryParameter("id"); boolean home = Net.here(this) && (!p.equals("api/cover") || id != null && id.matches("[pr]_.*")); if (id == null) return none(); if (Phone.is(id)) { byte[] b = Phone.picture(this, id, "small".equals(u.getQueryParameter("s")) ? 288 : 900); return b == null ? none() : new WebResourceResponse("image/jpeg", null, 200, "OK", Collections.singletonMap("Cache-Control", "max-age=3600"), new ByteArrayInputStream(b)); } File f = Kept.cover(this, id);
             Map<String, String> h = Collections.singletonMap("Cache-Control", "max-age=86400");
             try { if (f.isFile()) return new WebResourceResponse("image/jpeg", null, 200, "OK", h, new FileInputStream(f)); } catch (IOException ignored) { }
-            Net.Reply r = Net.api(this, "GET", p + "?" + u.getEncodedQuery(), ""); return r.status == 200 ? new WebResourceResponse("image/jpeg", null, 200, "OK", h, new ByteArrayInputStream(r.body)) : none();
+            Net.Reply r = Net.api(this, home, "GET", p + "?" + u.getEncodedQuery(), ""); return r.status == 200 ? new WebResourceResponse("image/jpeg", null, 200, "OK", h, new ByteArrayInputStream(r.body)) : none();
         }
         if (p.contains("..") || p.startsWith("api/")) return none();
         String e = p.substring(p.lastIndexOf('.') + 1), t = e.equals("js") ? "text/javascript" : e.equals("css") ? "text/css" : e.equals("html") ? "text/html" : e.equals("webp") ? "image/webp" : e.equals("png") ? "image/png" : e.equals("woff2") ? "font/woff2" : "text/plain";
         try { return new WebResourceResponse(t, "utf-8", 200, "OK", Collections.emptyMap(), getAssets().open("web/" + p)); } catch (IOException x) { return none(); }
     }
 
-    /** Gets the new app from the computer, which has checked it, and hands it to Android. Android itself makes sure it's from the same maker. */
+    /** Gets the new app through the engine, which has checked it, and hands it to Android. Android itself makes sure it's from the same maker. */
     private volatile int installing = -1; // which install Android may answer about; anything else isn't listened to
     private void install() {
         java.net.HttpURLConnection h = null; android.content.pm.PackageInstaller.Session s = null;
         try {
-            h = Net.open(Net.url(this) + "/api/update/app", Net.key(this), "GET"); h.setReadTimeout(300000); if (h.getResponseCode() != 200) throw new IOException();
+            if (!Engine.up(this)) throw new IOException(); h = Net.open(Engine.url() + "/api/update/app", Engine.key(), "GET"); h.setReadTimeout(300000); if (h.getResponseCode() != 200) throw new IOException();
             android.content.pm.PackageInstaller p = getPackageManager().getPackageInstaller(); android.content.pm.PackageInstaller.SessionParams q = new android.content.pm.PackageInstaller.SessionParams(android.content.pm.PackageInstaller.SessionParams.MODE_FULL_INSTALL); q.setAppPackageName(getPackageName());
             int id = p.createSession(q); s = p.openSession(id); long want = h.getContentLengthLong(), got; try (OutputStream o = s.openWrite("Europa.apk", 0, want)) { got = Net.copy(h.getInputStream(), o); s.fsync(o); } if (want >= 0 && got != want) throw new IOException();
             android.app.PendingIntent done = android.app.PendingIntent.getActivity(this, 9, new Intent(this, Main.class).setAction("app.europa.UPDATED"), android.app.PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? android.app.PendingIntent.FLAG_MUTABLE : 0)); installing = id; s.commit(done.getIntentSender());
@@ -83,6 +87,22 @@ public final class Main extends Activity {
         else if (st != android.content.pm.PackageInstaller.STATUS_SUCCESS && st != -999) failed("Android didn’t install the new app.");
     }
 
+    private ValueCallback<Uri[]> picked;
+    @Override protected void onActivityResult(int n, int ok, Intent i) { super.onActivityResult(n, ok, i); if (n != 14 || picked == null) return; ValueCallback<Uri[]> d = picked; picked = null; d.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(ok, i)); }
+
+    /** What the engine tells its window: new episodes, a friend who's there, a new version. */
+    private volatile java.net.HttpURLConnection line; private final Thread live = new Thread(this::listen, "engine news");
+    private void listen() {
+        while (!isDestroyed()) {
+            if (Engine.up(this)) try {
+                line = Net.open(Engine.url() + "/api/live", Engine.key(), "GET"); BufferedReader r = new BufferedReader(new InputStreamReader(line.getInputStream(), StandardCharsets.UTF_8)); String name = ""; tellLive("ready", "{}");
+                for (String l; !isDestroyed() && (l = r.readLine()) != null; ) if (l.startsWith("event: ")) name = l.substring(7); else if (l.startsWith("data: ")) tellLive(name, l.substring(6));
+            } catch (IOException | RuntimeException ignored) { } finally { if (line != null) line.disconnect(); }
+            try { Thread.sleep(3000); } catch (InterruptedException e) { return; }
+        }
+    }
+    private void tellLive(String name, String data) { try { event(new JSONObject().put("kind", "live").put("name", name).put("data", new JSONTokener(data).nextValue())); } catch (JSONException ignored) { } }
+
     private PermissionRequest camera;
     @Override public void onRequestPermissionsResult(int n, String[] p, int[] r) {
         super.onRequestPermissionsResult(n, p, r); if (n == 13) { try { event(new JSONObject().put("kind", "phone").put("ok", Phone.allowed(this))); } catch (JSONException ignored) { } return; } if (n != 12 || camera == null) return; PermissionRequest c = camera; camera = null;
@@ -97,6 +117,10 @@ public final class Main extends Activity {
         private void ui(Runnable r) { runOnUiThread(r); }
         private void answer(int id, Net.Reply r) { run("europaReply(" + id + "," + r.status + "," + safe(JSONObject.quote(r.text())) + ")"); }
         @JavascriptInterface public void call(int id, String method, String path, String body) { net.execute(() -> answer(id, Net.api(Main.this, method, path, body))); }
+        /** The same, but says who's asked: Europa on this phone, or the computer. */
+        @JavascriptInterface public void callAt(int id, boolean home, String method, String path, String body) { net.execute(() -> answer(id, Net.api(Main.this, home, method, path, body))); }
+        @JavascriptInterface public void sendAt(int id, boolean home, String path, String base64) { net.execute(() -> answer(id, Net.api(Main.this, home, "POST", path, android.util.Base64.decode(base64, 0)))); }
+        @JavascriptInterface public void here(boolean on) { Net.prefs(Main.this).edit().putBoolean("here", on).commit(); }
         @JavascriptInterface public void pair(int id, String url, String code) {
             net.execute(() -> {
                 Net.Reply r = new Net.Reply();
@@ -152,6 +176,6 @@ public final class Main extends Activity {
 
     @Override protected void onStart() { super.onStart(); player.watcher = this::event; web.onResume(); event(player.state(false)); player.send(); try { event(new JSONObject().put("kind", "shown")); } catch (JSONException ignored) { } }
     @Override protected void onStop() { super.onStop(); web.onPause(); } // the moon rests; the music doesn't
-    @Override protected void onDestroy() { if (isFinishing()) player.watcher = null; net.shutdown(); web.destroy(); super.onDestroy(); }
+    @Override protected void onDestroy() { if (isFinishing()) player.watcher = null; live.interrupt(); java.net.HttpURLConnection l = line; if (l != null) new Thread(l::disconnect).start(); net.shutdown(); web.destroy(); super.onDestroy(); }
     @SuppressWarnings("deprecation") @Override public void onBackPressed() { if (depth > 0) try { event(new JSONObject().put("kind", "back")); } catch (JSONException ignored) { } else moveTaskToBack(true); }
 }

@@ -1,12 +1,12 @@
 // Podcasts: added by their address or found by name. Episodes play like songs do, and go on where they were left.
-import {S, $} from './app.js';
+import {S, $, own} from './app.js';
 import {clock} from './dial.js';
 
 let U, d = {shows: [], fresh: []}, view = '', body = null, found = null, one = null;
 export const meet = t => { U ||= t; };
 const e = s => U.esc(s), pic = id => `<span class="cover"><img src="api/cover?id=p_${e(id)}" loading="lazy" alt=""></span>`;
-export const track = x => ({id: x.id, t: x.t, a: x.a, al: x.a, len: x.len || 0, c: true, f: 'podcast', at: x.at, r: true, about: x.about});
-const learn = l => l.map(x => { const t = track(x); if (!S.by.get(t.id)?.about || t.about) S.by.set(t.id, t); return t.id; });
+export const track = x => ({id: x.id, t: x.t, a: x.a, al: x.a, len: x.len || 0, c: true, f: 'podcast', at: x.at, r: true, about: x.about, h: own()});
+const learn = l => l.map(x => { const t = track(x); if (!S.by.get(t.id)?.about || t.about || S.by.get(t.id).h !== t.h) S.by.set(t.id, t); return t.id; });
 export async function changed() { if (S.tab !== 'podcasts') return; await load().catch(() => { }); if (S.tab === 'podcasts' && !found && document.activeElement?.id !== 'p-add') view ? open(view) : paint(); }
 async function load() { d = await U.api('podcasts'); learn(d.fresh); }
 export async function draw(b) { body = b; b.innerHTML = '<p>One moment…</p>'; try { await load(); } catch (x) { b.innerHTML = `${U.top()}<div class="note bad">${e(x.message)}</div>`; b.onclick = U.topped; return; } if (S.tab === 'podcasts') { view = ''; found = null; paint(); } }

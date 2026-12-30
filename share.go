@@ -140,6 +140,23 @@ var tailnet = net.IPNet{IP: net.IPv4(100, 64, 0, 0).To4(), Mask: net.CIDRMask(10
 // places lists this computer's addresses, the one that works from anywhere first.
 func places(port int) []place {
 	out := []place{}
+	add := func(ip net.IP) {
+		if ip.To4() == nil || ip.IsLinkLocalUnicast() {
+			return
+		}
+		u := fmt.Sprintf("http://%s:%d", ip, port)
+		if tailnet.Contains(ip) {
+			out = slices.Insert(out, 0, place{u, "anywhere, with Tailscale"})
+		} else if ip.IsPrivate() {
+			out = append(out, place{u, "at home, on the same network"})
+		}
+	}
+	if inPhone() {
+		for _, s := range phoneNow().Addresses {
+			add(net.ParseIP(s))
+		}
+		return out
+	}
 	ifs, _ := net.Interfaces()
 	for _, i := range ifs {
 		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
@@ -151,15 +168,8 @@ func places(port int) []place {
 		}
 		as, _ := i.Addrs()
 		for _, a := range as {
-			ip, ok := a.(*net.IPNet)
-			if !ok || ip.IP.To4() == nil || ip.IP.IsLinkLocalUnicast() {
-				continue
-			}
-			u := fmt.Sprintf("http://%s:%d", ip.IP, port)
-			if tailnet.Contains(ip.IP) {
-				out = slices.Insert(out, 0, place{u, "anywhere, with Tailscale"})
-			} else if ip.IP.IsPrivate() {
-				out = append(out, place{u, "at home, on the same network"})
+			if ip, ok := a.(*net.IPNet); ok {
+				add(ip.IP)
 			}
 		}
 	}

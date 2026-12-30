@@ -56,13 +56,14 @@ final class Kept {
     private static String fetch(Context c, String id) {
         File part = new File(dir(c), clean(id) + ".part"); HttpURLConnection h = null;
         try {
-            h = Net.open(Net.audio(c, id), Net.key(c), "GET"); int s = h.getResponseCode();
+            boolean home = id.startsWith("p_") && Net.here(c); if (home && !Engine.up(c)) return "";
+            h = Net.open(Net.audio(home ? Engine.url() : Net.url(c), id), home ? Engine.key() : Net.key(c), "GET"); int s = h.getResponseCode();
             if (s != 200) return s == 401 ? "" : "A song couldn’t be copied.";
             long want = h.getContentLengthLong(), got;
             if (want > 0 && want > dir(c).getUsableSpace() - (200L << 20)) return "This phone is almost full.";
             try (OutputStream o = new FileOutputStream(part)) { got = Net.copy(h.getInputStream(), o); }
             if (want >= 0 && got != want) return "";
-            Net.Reply r = Net.api(c, "GET", "api/cover?s=small&id=" + id, "");
+            Net.Reply r = Net.api(c, home, "GET", "api/cover?s=small&id=" + id, "");
             if (r.status == 200) try (OutputStream o = new FileOutputStream(cover(c, id))) { o.write(r.body); }
             synchronized (waiting) { if (!waiting.contains(id)) return null; } // it was taken off the list meanwhile
             return part.renameTo(song(c, id)) ? null : "A song couldn’t be saved.";
