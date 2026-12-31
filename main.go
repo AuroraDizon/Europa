@@ -19,7 +19,7 @@ import (
 	qrcode "github.com/skip2/go-qrcode"
 )
 
-const appVersion = "1.3.1"
+const appVersion = "1.3.2"
 
 const firstPort = 47961 // the window's; other computers use sharePort
 

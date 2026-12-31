@@ -206,7 +206,7 @@ func openWindow(address, profile, pref string) error {
 	os.Unsetenv("__COMPAT_LAYER") // Explorer sets it, and Edge then starts itself over
 	for _, b := range browserOrder(pref) {
 		cmd := exec.Command(b.path, "--app="+address, "--user-data-dir="+profileOf(profile, b), "--no-first-run", "--no-default-browser-check", "--window-size=1180,800",
-			"--disable-sync", "--autoplay-policy=no-user-gesture-required", "--disable-extensions", "--disable-default-apps", "--no-pings", "--disable-breakpad", "--disable-background-mode",
+			"--disable-sync", "--autoplay-policy=no-user-gesture-required", "--disable-extensions", "--disable-default-apps", "--no-pings", "--disable-breakpad", "--disable-component-update", "--disable-background-networking", "--disable-domain-reliability", "--disable-component-extensions-with-background-pages", "--disable-background-mode",
 			"--disable-features=SpareRendererForSitePerProcess,MediaRouter,Translate,OptimizationHints,AutofillServerCommunication,msEdgeShopping,msUndersideButton,EdgeCollections,msEdgeSidebarV2")
 		if cmd.Start() == nil {
 			go cmd.Wait()

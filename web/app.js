@@ -530,12 +530,11 @@ async function classic() {
 // ---- updates
 
 const newerThan = (a, b) => { const x = String(a).split('.').map(Number), y = String(b).split('.').map(Number); for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); return false; };
-let later = false;
-function updateCard() {
-  const u = S.update || {}, app = native && u.app && u.version && newerThan(u.version, native.version()), ready = !S.web && u.stage === 'ready'; let o = $('#update'); if (!app && !ready || later) { o?.remove(); return; }
-  if (!o) { o = document.createElement('div'); o.id = 'update'; document.body.append(o); } o.innerHTML = `<span>Europa ${esc(u.version)} is ready.</span><button class="btn main" data-u="1">${native ? 'Update' : 'Restart now'}</button><button class="btn" data-u="">Later</button>`;
-  o.onclick = guard(async e => { const b = e.target.closest('[data-u]'); if (!b) return; if (!b.dataset.u) { later = true; o.remove(); if (!native) toast('It’s put in place when you close Europa.'); return; } if (native) { b.disabled = true; b.textContent = 'Downloading…'; native.update(); } else { keep(); await wait(200); await post('update/now'); } });
-}
+const top_ = TopUpdate({app: 'Europa', button: $('#topup'), text: native ? 'It’s downloaded, and then Android asks you to install it. Your music and playlists stay.' : 'It’s fetched and checked already. Europa closes for a moment and opens again. Your music and playlists stay.', what: native ? 'Update' : 'Restart now', colors: {main: '#a6dcff', back: '#0a1020'},
+  async look() { S.update = await post('update/look'); S.updatePing?.(); updateCard(); const v = usable(); if (!v && S.update.newer) { toast(`Europa ${S.update.version} is being fetched.`); return ''; } if (!v && !S.update.version) throw new Error('No version can be seen on GitHub. Is this device online?'); return v; },
+  async go() { if (native) { toast('Downloading…'); native.update(); } else { keep(); await wait(200); await post('update/now'); } }});
+const usable = () => { const u = S.update || {}; return native && u.app && u.version && newerThan(u.version, native.version()) || !S.web && !native && u.stage === 'ready' ? u.version : ''; };
+function updateCard() { $('#topup').hidden = !!S.web && !native; top_.is(usable()); }
 
 // ---- starting
 
