@@ -4,7 +4,7 @@
 
 **A music player shaped like Jupiter's icy moon, and a server for your own music.** The real Europa turns in the middle of the screen, made from NASA's photographs, and your song travels round it on a ring. Your music stays on your own computer, and your phone can play it from anywhere. For Windows, Linux and Android. Free, no ads, no Europa account.
 
-Europa is part of the [Solless solar system](https://auroradizon.github.io) of apps, next to [Sol Light](https://github.com/AuroraDizon/SolLight), the sun.
+Europa is part of the [Nox Requiem solar system](https://nox-requiem.github.io) of apps, next to [Sol Light](https://github.com/AuroraDizon/SolLight), the sun.
 
 > **Public beta.** Europa works, but it's new. Expect rough edges, and please [report what you find](#reporting-problems).
 
@@ -30,8 +30,6 @@ Europa is part of the [Solless solar system](https://auroradizon.github.io) of a
 | **Listen together,** beside a friend's profile. | **Albums, artists and playlists,** in track order. |
 | ![A video playing where the moon was](docs/screenshots/videos.jpg) | ![An audiobook with its chapters](docs/screenshots/books.jpg) |
 | **Music videos** from YouTube, in playlists of your own. | **Audiobooks** and podcasts remember where you stopped. |
-| ![A green moon under the Milky Way](docs/screenshots/look.jpg) | ![A small retro player in pixels](docs/screenshots/classic.jpg) |
-| **Change the moon and the sky,** | **or wear a classic Winamp skin** (`.wsz`). |
 
 ![The same moon in six colors](docs/screenshots/moons.jpg)
 
@@ -97,7 +95,7 @@ Press the two rings next to a friend to listen or watch **together**. Everyone c
 
 ## Updates
 
-Europa looks for a new version on GitHub, checks that it's signed by Solless, and puts it in place when you close Europa. Without a window it waits until nobody has listened for a while. The Android app gets its updates through your computer, and Android asks before it installs one. *Update by itself* in Settings switches this off.
+Europa looks for a new version on GitHub, checks that it's signed by Nox Requiem, and puts it in place when you close Europa. Without a window it waits until nobody has listened for a while. The Android app gets its updates through your computer, and Android asks before it installs one. *Update by itself* in Settings switches this off.
 
 ## Running Europa as a server
 
@@ -168,4 +166,4 @@ Save (commit) the code before building a release, so that the programs carry a c
 
 ## License and credits
 
-MIT license. By Solless. The music in the pictures is made up. The video is [Big Buck Bunny](https://peach.blender.org) by the Blender Foundation, CC BY 3.0. The moon is made from NASA / JPL / USGS photographs. Europa isn't connected to Winamp, YouTube, Last.fm or NASA. Pictures and fonts: [web/CREDITS.txt](web/CREDITS.txt), [web/fonts/LICENSES.txt](web/fonts/LICENSES.txt).
+MIT license. By Nox Requiem. The music in the pictures is made up. The video is [Big Buck Bunny](https://peach.blender.org) by the Blender Foundation, CC BY 3.0. The moon is made from NASA / JPL / USGS photographs. Europa isn't connected to YouTube, Last.fm or NASA. Pictures and fonts: [web/CREDITS.txt](web/CREDITS.txt), [web/fonts/LICENSES.txt](web/fonts/LICENSES.txt).
