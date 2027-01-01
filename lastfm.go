@@ -1,7 +1,8 @@
 package main
 
 // What was played, on this computer or any phone: kept here for "Recently played", and passed on to
-// Last.fm for whoever connects their account. Plays wait here until Last.fm has taken them.
+// Last.fm and ListenBrainz (listenbrainz.go) for whoever connects their account. Plays wait here until Last.fm
+// has taken them.
 
 import (
 	"crypto/md5"
@@ -48,10 +49,11 @@ type Heard struct {
 	token   string // while the account is being connected
 	problem string
 	poke    chan struct{}
+	brainz  *Brainz
 }
 
 func openHeard(a *App) *Heard {
-	h := &Heard{app: a, dir: a.dir, lastfmFile: load[lastfmFile](a.dir, "lastfm"), plays: load[[]play](a.dir, "played"), poke: make(chan struct{}, 1)}
+	h := &Heard{app: a, dir: a.dir, lastfmFile: load[lastfmFile](a.dir, "lastfm"), plays: load[[]play](a.dir, "played"), poke: make(chan struct{}, 1), brainz: openBrainz(a)}
 	go h.send()
 	return h
 }
@@ -63,10 +65,12 @@ func (h *Heard) state() map[string]any {
 }
 
 // heard takes a report from a player. now means that the song has just started; otherwise it has been
-// played for long enough to count.
-func (h *Heard) heard(id string, at int64, now bool) {
+// played for long enough to count. own is what one of the owner's phones says about a song that's only on that phone.
+func (h *Heard) heard(id string, at int64, now bool, own *Track) {
 	t, ok := h.app.lib.get(id)
-	if !ok || t.Book {
+	if onPhone := strings.HasPrefix(id, phoneSong); onPhone && own != nil && own.Title != "" && len(id) < 40 {
+		t = Track{ID: id, Title: clip(own.Title, 500), Artist: clip(own.Artist, 500), Album: clip(own.Album, 500), AlbumArtist: clip(own.AlbumArtist, 500), Length: min(max(own.Length, 0), 1e6)}
+	} else if onPhone || !ok || t.Book {
 		return
 	}
 	artist := t.Artist
@@ -78,7 +82,10 @@ func (h *Heard) heard(id string, at int64, now bool) {
 	linked := h.Session != "" && artist != ""
 	if now {
 		h.mu.Unlock()
-		h.app.friends.playing("music", t.Title, t.by(), t.Length, nil)
+		if ok {
+			h.app.friends.playing("music", t.Title, t.by(), t.Length, nil)
+		}
+		go h.brainz.now(w)
 		if linked {
 			go h.call("track.updateNowPlaying", h.about(w, ""), true)
 		}
@@ -97,6 +104,7 @@ func (h *Heard) heard(id string, at int64, now bool) {
 		h.plays = h.plays[n-5000:]
 	}
 	save(h.dir, "played", h.plays)
+	h.brainz.played(w)
 	if linked && (w.Length == 0 || w.Length > 30) { // Last.fm's rule
 		h.Waiting = append(h.Waiting, w)
 		save(h.dir, "lastfm", h.lastfmFile)
@@ -235,6 +243,9 @@ func (h *Heard) send() {
 	}
 }
 
+// phoneSong starts the IDs of songs that are only on a phone. The library doesn't know them.
+const phoneSong = "m_"
+
 // api: phones and other computers report what they play; only the window can connect an account.
 const lastfmYes = "https://www.last.fm/api/auth/?"
 
@@ -242,29 +253,38 @@ func (h *Heard) api(w http.ResponseWriter, r *http.Request, what string, window 
 	switch r.Method + " " + what {
 	case "POST heard":
 		var all []struct {
-			ID  string `json:"id"`
-			At  int64  `json:"at"`
-			Now bool   `json:"now"`
+			ID   string `json:"id"`
+			At   int64  `json:"at"`
+			Now  bool   `json:"now"`
+			Song *Track `json:"song"` // of a song that's only on a phone
 		}
 		if err := read(r, &all); err != nil {
 			done(w, err)
 			return true
 		}
+		own := window || r.Context().Value(ownKey{}) != nil // a guest can't put just any name on the owner's profile
 		for _, x := range all {
-			h.heard(x.ID, x.At, x.Now)
+			if !own {
+				x.Song = nil
+			}
+			h.heard(x.ID, x.At, x.Now, x.Song)
 		}
 		done(w, nil)
 		return true
 	case "GET heard":
 		h.mu.Lock()
-		p := append([]play{}, h.plays[max(0, len(h.plays)-300):]...)
+		p := slices.DeleteFunc(slices.Clone(h.plays), func(x play) bool { return strings.HasPrefix(x.ID, phoneSong) }) // a phone lists its own
 		h.mu.Unlock()
+		p = append([]play{}, p[max(0, len(p)-300):]...)
 		slices.Reverse(p)
 		reply(w, 200, p)
 		return true
 	}
 	if !window {
 		return false
+	}
+	if h.brainz.api(w, r, what) {
+		return true
 	}
 	switch r.Method + " " + what {
 	case "GET lastfm":

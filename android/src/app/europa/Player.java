@@ -171,15 +171,21 @@ final class Player {
     private void pace() { JSONObject s = song(); float v = s != null && s.optBoolean("r") ? speed : 1; if (now != null && ready && wanted) try { if (now.getPlaybackParams().getSpeed() != v) now.setPlaybackParams(now.getPlaybackParams().setSpeed(v)); } catch (RuntimeException ignored) { } }
     private void report(String id, long at) {
         JSONObject song = song(); if (song != null && song.optBoolean("r") || id.startsWith("r_")) return;
-        if (Phone.is(id)) { if (at != 0) Phone.heard(c, id, at); return; }
-        if (at == 0) { net.execute(() -> Net.api(c, "POST", "api/heard", "[{\"id\":\"" + id + "\",\"now\":true}]")); return; }
-        try { JSONArray a = new JSONArray(Net.prefs(c).getString("heard", "[]")); a.put(new JSONObject().put("id", id).put("at", at)); Net.prefs(c).edit().putString("heard", a.toString()).apply(); } catch (JSONException ignored) { } send();
+        boolean mine = Phone.is(id), here = mine && !Net.own(c); if (mine && at != 0) Phone.heard(c, id, at);
+        if (here && !Engine.listens(c)) return; // nobody wants to know
+        try {
+            JSONObject x = new JSONObject().put("id", id); if (at == 0) x.put("now", true); else x.put("at", at);
+            if (mine && song != null) x.put("song", new JSONObject().put("t", song.optString("t")).put("a", song.has("by") ? song.optString("by") : song.optString("a")).put("al", song.optString("al")).put("len", song.optInt("len") / 1000.)); // the computer and the engine don't know this song
+            if (at == 0) { String s = new JSONArray().put(x).toString(); net.execute(() -> Net.api(c, here, "POST", "api/heard", s)); return; }
+            String list = here ? "heardhere" : "heard"; Net.prefs(c).edit().putString(list, new JSONArray(Net.prefs(c).getString(list, "[]")).put(x).toString()).apply();
+        } catch (JSONException ignored) { } send();
     }
-    /** Passes on what was played, also what was played without a connection. */
-    void send() {
-        net.execute(() -> { String s = Net.prefs(c).getString("heard", "[]"); if (s.equals("[]") || Net.url(c).isEmpty()) return; int sent; try { sent = new JSONArray(s).length(); } catch (JSONException e) { sent = 0; }
-            if (Net.api(c, "POST", "api/heard", s).status != 200) return; final int n = sent;
-            main.post(() -> { try { JSONArray a = new JSONArray(Net.prefs(c).getString("heard", "[]")), b = new JSONArray(); for (int k = n; k < a.length(); k++) b.put(a.get(k)); Net.prefs(c).edit().putString("heard", b.toString()).apply(); } catch (JSONException ignored) { } }); });
+    /** Passes on what was played, also what was played without a connection: to the computer, or to the engine for the phone's own songs. */
+    void send() { send("heard", false); send("heardhere", true); }
+    private void send(String list, boolean here) {
+        net.execute(() -> { String s = Net.prefs(c).getString(list, "[]"); if (s.equals("[]") || !here && Net.url(c).isEmpty()) return; Set<String> sent = new HashSet<>(); try { JSONArray a = new JSONArray(s); for (int k = 0; k < a.length(); k++) sent.add(a.getJSONObject(k).optString("id") + a.getJSONObject(k).optLong("at")); } catch (JSONException ignored) { }
+            if (Net.api(c, here, "POST", "api/heard", s).status != 200) return;
+            main.post(() -> { try { JSONArray a = new JSONArray(Net.prefs(c).getString(list, "[]")), b = new JSONArray(); for (int k = 0; k < a.length(); k++) if (!sent.contains(a.getJSONObject(k).optString("id") + a.getJSONObject(k).optLong("at"))) b.put(a.get(k)); Net.prefs(c).edit().putString(list, b.toString()).apply(); } catch (JSONException ignored) { } }); });
     }
 
     private void keep() { try { Net.prefs(c).edit().putString("player", new JSONObject().put("queue", queue).put("i", i).put("pos", pos()).put("repeat", repeat).put("shuffle", shuffle).put("base", base).toString()).apply(); } catch (JSONException ignored) { } }

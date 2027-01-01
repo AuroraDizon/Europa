@@ -303,8 +303,9 @@ func (f *Friends) mine(to string) page {
 	if !p.HideMusic {
 		h := f.app.heard
 		h.mu.Lock()
-		plays := slices.Clone(h.plays[max(0, len(h.plays)-60):])
+		plays := slices.DeleteFunc(slices.Clone(h.plays), func(x play) bool { return strings.HasPrefix(x.ID, phoneSong) })
 		h.mu.Unlock()
+		plays = plays[max(0, len(plays)-60):]
 		slices.Reverse(plays)
 		seen := map[string]bool{}
 		for _, x := range plays {

@@ -22,7 +22,7 @@ Europa is part of the [Nox Requiem solar system](https://nox-requiem.github.io) 
 - **Music videos, podcasts, audiobooks and radio,** each with a place of its own.
 - **Hide pictures:** show the Europa logo instead of covers and other pictures, if you'd rather.
 - **Volume boost:** up to twice as loud as the file, with a limiter against crackling, for quiet songs and audiobooks.
-- **Last.fm:** what you play on any device can be added to your profile. Off until you connect it.
+- **ListenBrainz and Last.fm:** what you play on any device can be added to your profile. ListenBrainz is free. Both are off until you connect them.
 
 | | |
 |---|---|
@@ -68,7 +68,7 @@ The loop button under a video loops it, or its whole playlist. Starting music cl
 
 ## Europa on the phone alone
 
-On Android, Europa also plays the songs that are already on the phone, without any computer: choose **On this phone** when you first open it, and allow it to see your music. They can stand in one queue with your computer's songs, have playlists and audiobooks of their own, and stay where they are. Podcasts, radio, videos and friends work on the phone alone as well: the app has the whole of Europa inside. Videos open in the YouTube app. CDs, Last.fm, importing YouTube playlists and listening together need Europa on a computer.
+On Android, Europa also plays the songs that are already on the phone, without any computer: choose **On this phone** when you first open it, and allow it to see your music. They can stand in one queue with your computer's songs, have playlists and audiobooks of their own, and stay where they are. Podcasts, radio, videos and friends work on the phone alone as well: the app has the whole of Europa inside. Videos open in the YouTube app. ListenBrainz can be connected on the phone too, for the phone's own songs. CDs, Last.fm, importing YouTube playlists and listening together need Europa on a computer.
 
 To have both, connect to Europa on a Windows or Linux computer under **More** › *Connect to a computer*. The buttons at the top of the Library then switch between **This phone** and **My computer**. They do the same for videos, podcasts, radio and friends, so a computer that's off never leaves the phone empty.
 
@@ -136,20 +136,26 @@ Your own devices can share one Europa, such as a server that's always on. After 
 - Each device keeps a copy, so podcasts and radio also play while the home can't be reached. The friends list can then be looked at.
 - Whoever has a code for your own devices can do everything there. A lost phone can be removed under **Phone** › *Connected devices*.
 
-## Last.fm
+## Keeping what you play: ListenBrainz and Last.fm
 
-In Settings, get a free key from Last.fm (any name, callback address empty), copy the two codes to Europa and press **Connect**.
+Europa can add what you play to your profile at ListenBrainz, at Last.fm, or both. They work apart from each other. Without a connection, plays wait and are sent later.
+
+**[ListenBrainz](https://listenbrainz.org)** is free and open, and the one to choose if you have neither. Make an account, copy your user token from [its settings page](https://listenbrainz.org/settings/), paste it under **ListenBrainz** in Europa's Settings, and press **Connect**. Profiles there are public. Treat the token like a password.
+
+**Last.fm** needs a key of your own, and since December 1, 2026 only people with Last.fm Pro, which is paid, can make a new one. An older key still works: copy its two codes to Settings and press **Connect**. Accounts that are connected already stay connected.
+
+Connect on the computer that has the music, and plays from your phone and your other computers are added too. Songs that are only on your phone are added through that computer when it's the phone's home (see [One home for all your devices](#one-home-for-all-your-devices)). Otherwise, connect ListenBrainz in the phone app for them, under **More**.
 
 ## What goes over the internet
 
-Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) to find its names (and the cover from the Cover Art Archive), what you play to Last.fm if you connect it, what YouTube's player needs when you add or watch a video, a podcast's name to Apple's podcast list and a station's to [Radio Browser](https://www.radio-browser.info) when you search for one, a look at GitHub for new versions, and to your friends what your profile shows.
+Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) to find its names (and the cover from the Cover Art Archive), what you play (artist, title, album, length and time) to [ListenBrainz](https://listenbrainz.org) or Last.fm if you connect them, and your ListenBrainz token to ListenBrainz only, what YouTube's player needs when you add or watch a video, a podcast's name to Apple's podcast list and a station's to [Radio Browser](https://www.radio-browser.info) when you search for one, a look at GitHub for new versions, and to your friends what your profile shows.
 
 ## Building from source
 
 Go 1.27 or newer. In PowerShell set `$env:GOOS` and so on instead of writing them in front.
 
 ```sh
-python tools/winres.py europa.ico 1.3.3
+python tools/winres.py europa.ico 1.4.0
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o dist/Europa.exe .
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa-linux .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/europa-arm64 .
@@ -158,7 +164,7 @@ go test .
 
 Android: see the top of `android/build.sh`. The app carries this same program for the phone's processor (`phone.go`), and starts it itself. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
 
-Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.3.3 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
+Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.4.0 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
 
 ## Reporting problems
 
@@ -166,4 +172,4 @@ Save (commit) the code before building a release, so that the programs carry a c
 
 ## License and credits
 
-MIT license. By Nox Requiem. The music in the pictures is made up. The video is [Big Buck Bunny](https://peach.blender.org) by the Blender Foundation, CC BY 3.0. The moon is made from NASA / JPL / USGS photographs. Europa isn't connected to YouTube, Last.fm or NASA. Pictures and fonts: [web/CREDITS.txt](web/CREDITS.txt), [web/fonts/LICENSES.txt](web/fonts/LICENSES.txt).
+MIT license. By Nox Requiem. The music in the pictures is made up. The video is [Big Buck Bunny](https://peach.blender.org) by the Blender Foundation, CC BY 3.0. The moon is made from NASA / JPL / USGS photographs. Europa isn't connected to YouTube, Last.fm, ListenBrainz or NASA. Pictures and fonts: [web/CREDITS.txt](web/CREDITS.txt), [web/fonts/LICENSES.txt](web/fonts/LICENSES.txt).

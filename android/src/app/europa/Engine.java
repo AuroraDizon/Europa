@@ -19,6 +19,9 @@ final class Engine {
     static boolean ready() { Process p = it; return p != null && p.isAlive() && !url.isEmpty(); }
     private static File dir(Context c) { File d = new File(c.getFilesDir(), "engine"); d.mkdirs(); return d; }
 
+    /** Whether ListenBrainz is connected on this phone itself. The engine keeps that in a file, and takes it away again. */
+    static boolean listens(Context c) { return new File(dir(c), "listenbrainz.json").isFile(); }
+
     /** Starts it unless it's there. This takes a moment, so never on the main thread. */
     static synchronized boolean up(Context x) {
         if (ready()) return true; Context c = x.getApplicationContext(); if (System.currentTimeMillis() - failed < 3000) return false;

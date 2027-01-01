@@ -215,9 +215,12 @@ func plain(code string) string {
 var fullThings = map[string]bool{"GET live": true, "GET folders": true, "POST folders/add": true, "POST folders/remove": true, "POST playlists/import": true, "GET edit": true, "POST edit": true,
 	"GET share": true, "POST share": true, "POST share/code": true, "GET share/qr": true, "POST share/remove": true,
 	"GET lastfm": true, "POST lastfm/connect": true, "POST lastfm/finish": true, "POST lastfm/leave": true,
+	"GET listenbrainz": true, "POST listenbrainz/connect": true, "POST listenbrainz/leave": true,
 	"POST friends/mirror": true, "POST friends/mirror/pic": true}
 
 type farKey struct{}
+
+type ownKey struct{} // on what a device of the same person asks
 
 func fromFar(r *http.Request) bool { return r.Context().Value(farKey{}) != nil }
 
@@ -349,6 +352,9 @@ func (s *Share) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if first, _, _ := strings.Cut(what, "/"); own && isApp && first == "friends" && !strings.HasPrefix(what, "friends/mirror") && s.app.friends.ownFriends(w, r, what) {
 		return
+	}
+	if own && isApp {
+		r = r.WithContext(context.WithValue(r.Context(), ownKey{}, true))
 	}
 	if full && isApp && fullThings[r.Method+" "+what] {
 		r = r.WithContext(context.WithValue(r.Context(), farKey{}, own))

@@ -96,13 +96,13 @@ const farOwn = "l_" // starts the names of this computer's own songs while anoth
 
 // What stays with this program while it's connected.
 var ownThings = map[string]bool{"GET settings": true, "POST settings": true, "GET live": true, "GET opened": true, "POST popout": true, "POST autostart": true, "POST quit": true, "POST report": true,
-	"POST lastfm/page": true, "GET skins": true, "GET skin": true, "POST skins/add": true, "POST skins/delete": true, "GET update": true, "POST update/look": true, "POST update/now": true}
+	"POST lastfm/page": true, "POST listenbrainz/page": true, "GET skins": true, "GET skin": true, "POST skins/add": true, "POST skins/delete": true, "GET update": true, "POST update/look": true, "POST update/now": true}
 
 // What the window is told by this program itself; the rest is about this computer's music, which isn't shown.
 var ownEvents = map[string]bool{"update": true, "bye": true, "quit": true, "do": true, "opened": true, "far": true, "friends": true, "friend": true, "videos": true, "podcasts": true, "radio": true}
 
 // What the other Europa's window would be told, and ours too.
-var farEvents = map[string]bool{"scan": true, "playlists": true, "share": true, "lastfm": true, "played": true}
+var farEvents = map[string]bool{"scan": true, "playlists": true, "share": true, "lastfm": true, "listenbrainz": true, "played": true}
 
 // What someone's own devices are told by their home.
 var homeEvents = map[string]bool{"videos": true, "podcasts": true, "radio": true, "friends": true, "friend": true}
