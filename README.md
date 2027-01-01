@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/screenshots/logo.png" width="180" alt="Europa's logo: an icy blue and violet moon in a polished silver ring, with a glowing pearl on it"></p>
+<p align="center"><img src="docs/screenshots/logo.png" width="180" alt="Europa's logo: a silver music note before an icy blue and violet moon, in a polished silver ring with a glowing pearl on it"></p>
 
 # Europa
 
@@ -149,7 +149,7 @@ Nothing, except: a CD's track lengths to [MusicBrainz](https://musicbrainz.org) 
 Go 1.27 or newer. In PowerShell set `$env:GOOS` and so on instead of writing them in front.
 
 ```sh
-python tools/winres.py europa.ico 1.3.2
+python tools/winres.py europa.ico 1.3.3
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-H windowsgui" -o dist/Europa.exe .
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o dist/europa-linux .
 CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -o dist/europa-arm64 .
@@ -158,7 +158,7 @@ go test .
 
 Android: see the top of `android/build.sh`. The app carries this same program for the phone's processor (`phone.go`), and starts it itself. The version is in `main.go`, `android/AndroidManifest.xml` and the `winres.py` line. `--pretend-cd folder` uses a folder of songs as if it were a CD drive.
 
-Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.3.2 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
+Save (commit) the code before building a release, so that the programs carry a clean mark of what they were made from. For a release: `go run ./tools/signrelease -key update.key -version 1.3.3 -out dist Europa.exe europa-linux europa-arm64 Europa.apk`, and add the two files it writes. A fork puts its own project and public key in `update.go`.
 
 ## Reporting problems
 
